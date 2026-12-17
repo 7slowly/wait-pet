@@ -1,0 +1,96 @@
+# WaitPet
+
+一个可自定义的 macOS 桌面宠物：平时安静地待在屏幕角落，点击它就会弹出拼写单词卡，等 Agent 回复的间隙背单词。
+
+> 这是独立的 Mac 应用，不复用 DSH 插件的浮层，也不要求本机运行 DeepSeek Harness；DSH 插件（dsh-plugins 仓库的 `wait-words`）与它是两个并列的实现，共用同一份词库 JSON 格式。
+
+## 状态
+
+- 技术栈：Swift 6 + AppKit（SwiftPM 可执行目标，无 Xcode、无第三方依赖），用一个脚本拼 `.app` 并 `codesign -s -` ad-hoc 签名。
+- 当前版本 0.1.0：内置小鲸鱼矢量宠物 + 菜单栏常驻 + 全局热键 `Ctrl+Option+V` + 点击宠物弹卡 + 拼写/口语/中英双语 + 词库热加载 + 设置窗口（缩放/透明度/主题色/图集/触发选项）。
+- 平台：macOS 13+ arm64（本机 macOS 26 / Apple Silicon 已验证构建与启动）。Windows/Linux 未实现；同一套概念可移植到 Tauri 2 或 .NET + WPF，见文末。
+
+## 构建与运行
+
+```bash
+./scripts/build-app.sh          # 产物：.build/WaitPet.app
+open .build/WaitPet.app         # 首次打开（ad-hoc 签名）
+```
+
+当前机已构建在 `dsh` 工作区：`/Users/lukachihanbao/Study/wait-pet/.build/WaitPet.app`。也可以直接 `swift build` 只编译可执行文件。
+
+## 使用
+
+| 操作 | 说明 |
+| --- | --- |
+| 点击宠物 | 弹出 / 收起单词卡；拖动可移动（松手后吸附屏幕左右边缘） |
+| 右键宠物 | 开始拼写 / 自定义… / 重新加载词库 / 退出 |
+| 菜单栏 🐳 | 显示或隐藏单词卡、切换模式、打开自定义、重载词库、退出 |
+| `Ctrl+Option+V` | 全局热键呼出或隐藏单词卡（Carbon 注册，无需辅助功能授权） |
+| 卡片 `↻` / `中·双语·EN` / `单词·口语` / `×` | 强制重载词库 / 循环切换释义语言 / 切换词库模式 / 隐藏 |
+| 拼写输入 | `Backspace`/`Delete` 退一个字母，`Enter` 清空，`Tab` 看答案，`Esc` 隐藏；口语模式自动跳过空格 |
+
+## 自定义
+
+配置文件：`~/Library/Application Support/WaitPet/pet.json`（存在即用，改完重启或改设置后生效），共 15 项：
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `name` | `小鲸灵` | 宠物名字 |
+| `accentColor` | `#5279D8` | 主题色（内置小鲸鱼的填充色） |
+| `scale` | `1.0` | 宠物尺寸倍率 0.5–2.0 |
+| `opacity` | `1.0` | 整体不透明度 0.3–1.0 |
+| `alwaysOnTop` | `true` | 是否置顶 |
+| `snapToEdges` / `draggable` | `true` | 拖动后吸边 / 是否可拖 |
+| `clickShowsCard` | `true` | 点击是否弹卡 |
+| `idleTriggerSeconds` | `0` | 键鼠空闲 N 秒自动弹卡（0 关闭；用 `CGEventSource` 计时，无需授权） |
+| `hotkeyEnabled` | `true` | 是否启用全局热键 |
+| `atlasPath` | `""` | 可选 PNG 帧条路径；留空用内置小鲸鱼 |
+| `frameWidth` / `frameHeight` / `framesIdle` | `192` / `208` / `6` | 帧条单帧尺寸与横向帧数 |
+
+设置窗口（菜单栏 🐳 → 自定义…，或右键宠物）提供上述所有字段的表单：文本框、滑条、复选框和 PNG 选择器。
+
+**换宠物外观**：在设置里选择一张 PNG 横向帧条（每帧等宽），按帧自动轮播；留空则用内置的圆滚滚小鲸鱼。后续接 `capguy-pet-run` 的 8×9 图集（192×208、9 状态）只需改 `PetRenderer` 的帧切分，不需要动交互代码。
+
+## 词库
+
+首次启动会把随包词库合并写到 `~/Library/Application Support/WaitPet/words.json`（90 个单词 + 40 条口语表达，来自 `dsh-plugins` 同款手工整理数据）。格式：
+
+```json
+{ "words": [{ "word": "abandon", "zh": "v. 放弃", "en": "to give up completely" }],
+  "phrases": [{ "word": "What's up", "zh": "最近怎么样；怎么了", "en": "casual greeting" }] }
+```
+
+运行时还会兼容裸数组（会被当成 words）以及 qwerty-learner 的 `{name, trans:[...]}` 形状。文件改动由 `DispatchSource` 监听、0.4 秒防抖后热加载；也可点菜单「重新加载词库」或卡片 `↻`。
+
+## 与 DSH 的关系
+
+- 本应用完全独立；DSH 插件 `wait-words`（同账号的 `dsh-plugins` 仓库）是另一形态：装在 DSH 里、由 `useSessions` 判定会话运行态、渲染在 `shell.overlay`。
+- 两者共享 `data/words.json` / `data/phrases.json` 格式：本仓库 [Resources/words.json](<Resources/words.json>)、[Resources/phrases.json](<Resources/phrases.json>) 即拷贝自该插件。
+- 下一步若要「只在 DSH 回复时弹」：在 `AppController.idleTick()` 里按 `~/.dsh/sessions/**/*.jsonl.zstd` 的 mtime 判活跃，或保留现在的空闲/热键/点击触发。
+
+## 跨平台（Windows 等）
+
+当前只做了 macOS。同样的交互可以用三种路线移植，共同点是词库与卡片逻辑（纯数据结构 + 状态机）可原样复用：
+
+| 路线 | 窗口/浮层 | 宠物与动画 | 热键 | 代价 |
+| --- | --- | --- | --- | --- |
+| Tauri 2（Rust + WebView） | 透明无边框窗口，`set_ignore_cursor_events` 做点击穿透 | Web 侧 CSS/Canvas/SVG 渲染图集 | `global-shortcut` 插件 | 跨 macOS/Windows/Linux 一套代码；要装 Rust 工具链（本机未装）；包体小 |
+| .NET 8 + WPF/Avalonia | `AllowsTransparency` 无边框窗或 Win32 分层窗口 | WPF `Image` 帧动画 / Avalonia 跨平台 | `RegisterHotKey` | 原生性能好、Windows 体验最佳；两份 UI 需分别写，macOS 要 Swift 或 Avalonia 一份 |
+| Electron | frameless 透明窗口 + `setIgnoreMouseEvents` | DOM/Canvas 渲染 | `globalShortcut` | 最快复用 Web 经验；包体 ~100MB+、内存占用高 |
+
+Mac 原生版用最轻的 AppKit 验证产品形态；如果确定要 Windows，首选 **Tauri 2** 重写窗口层或 **.NET/Avalonia**。
+
+## 文件
+
+```text
+Sources/WaitPet/
+  main.swift          应用入口
+  AppController.swift 应用委托：菜单栏、宠物/卡片面板、热键、定时器、设置窗口
+  PetViews.swift      PetPanel / PetView / PetRenderer（矢量小鲸鱼 + 帧条）/ CardView
+  PetConfig.swift     pet.json 配置、ConfigStore、十六进制颜色
+  CardModel.swift     Entry / Wordbook / Mode / GlossLanguage / WordDeck / TypingState
+  Wordbook.swift      词库解析、候选路径、热加载监听、首次运行写入
+Resources/            Info.plist、words.json、phrases.json
+scripts/build-app.sh  编译 release + 拼 .app + ad-hoc 签名
+```

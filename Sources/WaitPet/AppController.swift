@@ -1,0 +1,556 @@
+import AppKit
+import Carbon
+import Foundation
+
+@MainActor
+final class AppController: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem!
+    private var petPanel: PetPanel!
+    private var petView: PetView!
+    private var petRenderer: PetRenderer!
+    private var cardPanel: NSPanel!
+    private var cardView: CardView!
+    private var timer: Timer?
+    private var hotkeyRef: EventHotKeyRef?
+    private var hotkeyHandler: EventHandlerRef?
+    private var config = PetConfig()
+    private var deck = WordDeck()
+    private var book = Wordbook()
+    private var mode: Mode = .word
+    private var language: GlossLanguage = .zh
+    private var currentIndex = 0
+    private var frame = 0
+    private var cardVisible = false
+    private var idleFired = false
+    private var lastActivity = Date()
+    private var typing = TypingState(target: "")
+
+    // MARK: - Lifecycle
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        FirstRun.installExampleWordbook()
+        book = WordbookSource.shared.reload()
+        buildStatusItem()
+        buildPetPanel()
+        buildCardPanel()
+        ConfigStore.shared.observe { [weak self] config in self?.apply(config) }
+        WordbookSource.shared.observe { [weak self] book in
+            guard let self else { return }
+            self.book = book
+            self.currentIndex = self.deck.currentIndex(self.currentList().count)
+            self.refreshCard()
+        }
+        WatchPaths.shared.start { [weak self] in self?.reloadWordbook() }
+        startTimers()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        unregisterHotkey()
+    }
+
+    // MARK: - Build UI
+
+    private func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.title = "🐳"
+        statusItem.button?.toolTip = "WaitPet — 点击宠物开始拼写"
+        let menu = NSMenu()
+        let toggle = NSMenuItem(title: "显示 / 隐藏单词卡", action: #selector(toggleCard), keyEquivalent: "v")
+        toggle.target = self; menu.addItem(toggle)
+        menu.addItem(.separator())
+        for m in Mode.allCases {
+            let item = NSMenuItem(title: "模式：" + m.title, action: #selector(selectMode(_:)), keyEquivalent: "")
+            item.target = self; item.representedObject = m.rawValue
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let custom = NSMenuItem(title: "自定义…", action: #selector(openSettings), keyEquivalent: ",")
+        custom.target = self; menu.addItem(custom)
+        let reload = NSMenuItem(title: "重新加载词库", action: #selector(reloadWordbook), keyEquivalent: "r")
+        reload.target = self; menu.addItem(reload)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "退出 WaitPet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        statusItem.menu = menu
+    }
+
+    private func buildPetPanel() {
+        let size = NSSize(width: 120, height: 120)
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let origin = NSPoint(x: screen.maxX - size.width - 40, y: screen.minY + 60)
+        petPanel = PetPanel(contentRect: NSRect(origin: origin, size: size),
+                            styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        petPanel.isOpaque = false
+        petPanel.backgroundColor = .clear
+        petPanel.hasShadow = false
+        petPanel.level = .floating
+        petPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        petPanel.isMovableByWindowBackground = false
+        petRenderer = PetRenderer(frame: NSRect(origin: .zero, size: size))
+        petRenderer.autoresizingMask = [.width, .height]
+        petView = PetView(frame: NSRect(origin: .zero, size: size))
+        petView.autoresizingMask = [.width, .height]
+        petView.controller = self
+        petView.addSubview(petRenderer)
+        petPanel.contentView = petView
+        petPanel.orderFrontRegardless()
+    }
+
+    var dragEnabled: Bool { config.draggable }
+
+    var petHitRect: NSRect {
+        let size = petPanel.frame.size
+        let side = min(size.width, size.height) * 0.78
+        return NSRect(x: (size.width - side) / 2, y: (size.height - side) / 2, width: side, height: side).insetBy(dx: -6, dy: -6)
+    }
+
+    private func buildCardPanel() {
+        let size = NSSize(width: 300, height: 220)
+        cardPanel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
+                            styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        cardPanel.isOpaque = false
+        cardPanel.backgroundColor = .clear
+        cardPanel.hasShadow = false
+        cardPanel.level = .floating
+        cardPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        cardPanel.isReleasedWhenClosed = false
+        cardView = CardView(frame: NSRect(origin: .zero, size: size))
+        cardView.onType = { [weak self] ch in self?.type(ch) }
+        cardView.onErase = { [weak self] in self?.erase() }
+        cardView.onClear = { [weak self] in self?.clear() }
+        cardView.onPeek = { [weak self] in self?.peek() }
+        cardView.onClose = { [weak self] in self?.hideCard() }
+        cardView.onLanguage = { [weak self] in
+            guard let self else { return }
+            self.language = self.language.next
+            self.refreshCard()
+        }
+        cardView.onMode = { [weak self] m in self?.switchMode(m) }
+        cardView.onRefresh = { [weak self] in self?.reloadWordbook() }
+        cardPanel.contentView = cardView
+    }
+
+    // MARK: - Config
+
+    private func apply(_ config: PetConfig) {
+        self.config = config
+        let side = CGFloat(112.0 * config.scale)
+        let origin = petPanel.frame.origin
+        petPanel.setFrame(NSRect(x: origin.x, y: origin.y, width: side, height: side), display: true)
+        petPanel.alphaValue = CGFloat(config.opacity)
+        petPanel.level = config.alwaysOnTop ? .floating : .normal
+        petRenderer.configure(atlasPath: config.atlasPath, accent: config.accent, frameWidth: config.frameWidth,
+                              frameHeight: config.frameHeight, frames: config.framesIdle)
+        if config.hotkeyEnabled { registerHotkey() } else { unregisterHotkey() }
+        refreshCard()
+    }
+
+    // MARK: - Wordbook and card state
+
+    private func currentList() -> [Entry] { book.list(mode) }
+
+    private func currentEntry() -> Entry? {
+        let list = currentList()
+        guard !list.isEmpty else { return nil }
+        return list[currentIndex % list.count]
+    }
+
+    @objc private func reloadWordbook() {
+        book = WordbookSource.shared.reload()
+        currentIndex = deck.currentIndex(currentList().count)
+        refreshCard()
+    }
+
+    private func refreshCard() {
+        let list = currentList()
+        let entry = currentEntry()
+        typing = TypingState(target: entry?.word ?? "")
+        let empty = book.words.isEmpty && book.phrases.isEmpty
+        cardView.update(entry: entry, language: language, mode: mode, index: currentIndex, total: list.count,
+                        notice: "", statusMessage: empty ? "词库为空：" + WordbookSource.shared.origin : "", typing: typing)
+    }
+
+    private func switchMode(_ next: Mode) {
+        guard next != mode else { return }
+        mode = next
+        currentIndex = deck.currentIndex(currentList().count)
+        refreshCard()
+    }
+
+    // MARK: - Typing
+
+    private func type(_ ch: Character) {
+        guard cardVisible, currentEntry() != nil else { return }
+        typing.type(ch)
+        if typing.completed {
+            deck.advance(currentList().count)
+            currentIndex = deck.currentIndex(currentList().count)
+            refreshCard()
+        } else {
+            cardView.setTyping(typing)
+        }
+    }
+
+    private func erase() {
+        guard cardVisible, currentEntry() != nil else { return }
+        typing.erase()
+        cardView.setTyping(typing)
+    }
+
+    private func clear() {
+        guard cardVisible, currentEntry() != nil else { return }
+        typing.clear()
+        cardView.setTyping(typing)
+    }
+
+    private func peek() {
+        guard cardVisible, currentEntry() != nil else { return }
+        typing.peek()
+        cardView.setTyping(typing)
+    }
+
+    // MARK: - Showing the card
+
+    fileprivate func showCard() {
+        guard !cardVisible else { refreshCard(); return }
+        let petFrame = petPanel.frame
+        let cardFrame = cardPanel.frame
+        var x = petFrame.midX - cardFrame.width / 2
+        var y = petFrame.minY - cardFrame.height + 24
+        if let screen = NSScreen.main?.visibleFrame {
+            x = min(max(x, screen.minX + 8), screen.maxX - cardFrame.width - 8)
+            y = min(max(y, screen.minY + 8), screen.maxY - cardFrame.height - 8)
+        }
+        cardPanel.setFrameOrigin(NSPoint(x: x, y: y))
+        cardVisible = true
+        refreshCard()
+        cardPanel.orderFrontRegardless()
+        cardPanel.makeKey()
+        cardPanel.makeFirstResponder(cardView)
+    }
+
+    fileprivate func hideCard() {
+        cardVisible = false
+        cardPanel.orderOut(nil)
+        petPanel.orderFrontRegardless()
+    }
+
+    fileprivate var isCardVisible: Bool { cardVisible }
+
+    @objc private func toggleCard() {
+        if cardVisible { hideCard() } else { showCard() }
+    }
+
+    // MARK: - Pet interaction
+
+    func petPressed() {
+        lastActivity = Date(); idleFired = false
+    }
+
+    func petReleased(didDrag: Bool) {
+        if didDrag, config.snapToEdges { snapToNearestEdge() }
+        guard !didDrag, config.clickShowsCard else { return }
+        if cardVisible { hideCard() } else { showCard() }
+    }
+
+    private func snapToNearestEdge() {
+        guard let screen = NSScreen.main?.visibleFrame ?? petPanel.screen?.visibleFrame else { return }
+        let f = petPanel.frame
+        let leftX = screen.minX + 12, rightX = screen.maxX - f.width - 12
+        let x = (abs(f.minX - leftX) < abs(f.minX - rightX)) ? leftX : rightX
+        let y = min(max(f.minY, screen.minY + 12), screen.maxY - f.height - 12)
+        petPanel.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    func showPetMenu(with event: NSEvent) {
+        let menu = NSMenu()
+        let start = NSMenuItem(title: cardVisible ? "隐藏单词卡" : "开始拼写", action: #selector(toggleCard), keyEquivalent: "")
+        start.target = self; menu.addItem(start)
+        let custom = NSMenuItem(title: "自定义…", action: #selector(openSettings), keyEquivalent: "")
+        custom.target = self; menu.addItem(custom)
+        let reload = NSMenuItem(title: "重新加载词库", action: #selector(reloadWordbook), keyEquivalent: "")
+        reload.target = self; menu.addItem(reload)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "退出 WaitPet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        NSMenu.popUpContextMenu(menu, with: event, for: petView)
+    }
+
+    @objc private func selectMode(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let m = Mode(rawValue: raw) { switchMode(m) }
+    }
+
+    @objc private func openSettings() {
+        SettingsWindowController.shared.show()
+    }
+
+    // MARK: - Timers and hotkey
+
+    private func startTimers() {
+        timer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.frame &+= 1
+                self.petRenderer.setFrame(self.frame / 6)
+                self.idleTick()
+            }
+        }
+    }
+
+    private func idleTick() {
+        // Only react while the app is running and the card is hidden.
+        guard config.idleTriggerSeconds > 0, !idleFired, !cardVisible else { return }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved)
+        if idle < 2 { lastActivity = Date(); return }
+        if Date().timeIntervalSince(lastActivity) >= config.idleTriggerSeconds {
+            idleFired = true
+            showCard()
+        }
+    }
+
+    private func registerHotkey() {
+        unregisterHotkey()
+        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData -> OSStatus in
+            guard let userData, let event else { return noErr }
+            var hotKeyID = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
+            let controller = Unmanaged<AppController>.fromOpaque(userData).takeUnretainedValue()
+            DispatchQueue.main.async { controller.toggleCard() }
+            return noErr
+        }, 1, &eventType, selfPtr, &hotkeyHandler)
+        let id = EventHotKeyID(signature: OSType(0x57505454), id: 1)
+        RegisterEventHotKey(config.hotkeyKeyCode, config.hotkeyModifiers, id, GetApplicationEventTarget(), 0, &hotkeyRef)
+    }
+
+    private func unregisterHotkey() {
+        if let ref = hotkeyRef { UnregisterEventHotKey(ref); hotkeyRef = nil }
+        if let handler = hotkeyHandler { RemoveEventHandler(handler); hotkeyHandler = nil }
+    }
+}
+
+// MARK: - Filesystem watcher for wordbook hot reload
+
+@MainActor
+final class WatchPaths {
+    static let shared = WatchPaths()
+    private var sources: [DispatchSourceFileSystemObject] = []
+    private var timer: Timer?
+    private var handler: (() -> Void)?
+    private var directoryFD: Int32 = -1
+
+    func start(_ handler: @escaping () -> Void) {
+        self.handler = handler
+        let dir = PetConfig.storeURL.deletingLastPathComponent()
+        directoryFD = open(dir.path, O_EVTONLY)
+        guard directoryFD >= 0 else { return }
+        let fd = directoryFD
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+        // Frameworks can invoke this block on a background queue; hop to the main actor before
+        // touching AppKit-owned state (Timer, handler).
+        source.setEventHandler { [weak self] in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.timer?.invalidate()
+                self.timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { _ in
+                    Task { @MainActor in self.handler?() }
+                }
+            }
+        }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        sources.append(source)
+    }
+}
+
+// MARK: - Settings window
+
+@MainActor
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    static let shared = SettingsWindowController()
+    private var fields: [String: NSTextField] = [:]
+    private var sliders: [String: NSSlider] = [:]
+    private var checks: [String: NSButton] = [:]
+    private var hotkeyButton: NSButton?
+
+    private lazy var settingsWindow: NSWindow = {
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 540),
+                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        win.title = "WaitPet 自定义"
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.center()
+        win.contentView = makeContent()
+        win.setFrameAutosaveName("WaitPetSettings")
+        return win
+    }()
+
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        syncFields()
+        settingsWindow.makeKeyAndOrderFront(nil)
+    }
+
+    private func row(_ label: String, _ control: NSView) -> NSView {
+        let l = NSTextField(labelWithString: label)
+        l.alignment = .right
+        l.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        let stack = NSStackView(views: [l, control])
+        stack.orientation = .horizontal
+        stack.spacing = 10
+        return stack
+    }
+
+    private func textField(_ key: String, width: CGFloat = 240) -> NSTextField {
+        let field = NSTextField(string: "")
+        field.widthAnchor.constraint(equalToConstant: width).isActive = true
+        field.identifier = NSUserInterfaceItemIdentifier(key)
+        field.target = self
+        field.action = #selector(fieldChanged(_:))
+        fields[key] = field
+        return field
+    }
+
+    private func slider(_ key: String, min: Double, max: Double, value: Double) -> NSSlider {
+        let s = NSSlider(value: value, minValue: min, maxValue: max, target: self, action: #selector(sliderChanged(_:)))
+        s.identifier = NSUserInterfaceItemIdentifier(key)
+        s.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        sliders[key] = s
+        return s
+    }
+
+    private func check(_ key: String, _ title: String) -> NSButton {
+        let b = NSButton(checkboxWithTitle: title, target: self, action: #selector(checkChanged(_:)))
+        b.identifier = NSUserInterfaceItemIdentifier(key)
+        checks[key] = b
+        return b
+    }
+
+    private func makeContent() -> NSView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 18, bottom: 16, right: 18)
+
+        stack.addArrangedSubview(row("名称", textField("name")))
+        stack.addArrangedSubview(row("主题色 (#RRGGBB)", textField("accentColor")))
+        stack.addArrangedSubview(row("缩放（0.5–2.0）", slider("scale", min: 0.5, max: 2.0, value: 1.0)))
+        stack.addArrangedSubview(row("不透明度（0.3–1.0）", slider("opacity", min: 0.3, max: 1.0, value: 1.0)))
+        stack.addArrangedSubview(row("空闲触发（秒，0=关闭）", textField("idleTriggerSeconds")))
+
+        let box = NSStackView(views: [check("alwaysOnTop", "始终置顶"), check("snapToEdges", "拖动后吸附屏幕边缘"),
+                                       check("draggable", "允许拖动"), check("clickShowsCard", "点击宠物弹出单词卡"),
+                                       check("hotkeyEnabled", "启用全局热键 Ctrl+Option+V")])
+        box.orientation = .vertical
+        box.alignment = .leading
+        stack.addArrangedSubview(box)
+
+        stack.addArrangedSubview(row("宠物图集（PNG 帧条）", textField("atlasPath", width: 220)))
+        let pick = NSButton(title: "选择图集…", target: self, action: #selector(pickAtlas))
+        stack.addArrangedSubview(pick)
+        stack.addArrangedSubview(row("单帧尺寸（宽×高）与帧数", makeAtlasRow()))
+
+        let hint = NSTextField(wrappingLabelWithString: "词库：~/Library/Application Support/WaitPet/words.json（改完自动热加载，也可点菜单「重新加载词库」）。图集留空时使用内置小鲸鱼。")
+        hint.font = .systemFont(ofSize: 11)
+        hint.textColor = .secondaryLabelColor
+        hint.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        stack.addArrangedSubview(hint)
+
+        let reset = NSButton(title: "恢复默认", target: self, action: #selector(resetDefaults))
+        let close = NSButton(title: "完成", target: self, action: #selector(closeWindow))
+        let buttons = NSStackView(views: [reset, close])
+        buttons.orientation = .horizontal
+        buttons.spacing = 10
+        stack.addArrangedSubview(buttons)
+        return stack
+    }
+
+    private func makeAtlasRow() -> NSView {
+        let w = textField("frameWidth", width: 52)
+        let h = textField("frameHeight", width: 52)
+        let n = textField("framesIdle", width: 52)
+        let s = NSStackView(views: [w, NSTextField(labelWithString: "×"), h, NSTextField(labelWithString: "帧数"), n])
+        s.orientation = .horizontal
+        s.spacing = 6
+        return s
+    }
+
+    private func syncFields() {
+        let c = ConfigStore.shared.config
+        fields["name"]?.stringValue = c.name
+        fields["accentColor"]?.stringValue = c.accentColor
+        fields["idleTriggerSeconds"]?.stringValue = String(Int(c.idleTriggerSeconds))
+        fields["atlasPath"]?.stringValue = c.atlasPath
+        fields["frameWidth"]?.stringValue = String(c.frameWidth)
+        fields["frameHeight"]?.stringValue = String(c.frameHeight)
+        fields["framesIdle"]?.stringValue = String(c.framesIdle)
+        sliders["scale"]?.doubleValue = c.scale
+        sliders["opacity"]?.doubleValue = c.opacity
+        checks["alwaysOnTop"]?.state = c.alwaysOnTop ? .on : .off
+        checks["snapToEdges"]?.state = c.snapToEdges ? .on : .off
+        checks["draggable"]?.state = c.draggable ? .on : .off
+        checks["clickShowsCard"]?.state = c.clickShowsCard ? .on : .off
+        checks["hotkeyEnabled"]?.state = c.hotkeyEnabled ? .on : .off
+    }
+
+    @objc private func fieldChanged(_ sender: NSTextField) {
+        guard let key = sender.identifier?.rawValue else { return }
+        let value = sender.stringValue
+        ConfigStore.shared.update { c in
+            switch key {
+            case "name": c.name = value
+            case "accentColor": if NSColor(hex: value) != nil { c.accentColor = value }
+            case "idleTriggerSeconds": c.idleTriggerSeconds = Double(value) ?? c.idleTriggerSeconds
+            case "atlasPath": c.atlasPath = value
+            case "frameWidth": c.frameWidth = Int(value) ?? c.frameWidth
+            case "frameHeight": c.frameHeight = Int(value) ?? c.frameHeight
+            case "framesIdle": c.framesIdle = Int(value) ?? c.framesIdle
+            default: break
+            }
+        }
+    }
+
+    @objc private func sliderChanged(_ sender: NSSlider) {
+        guard let key = sender.identifier?.rawValue else { return }
+        ConfigStore.shared.update { c in
+            if key == "scale" { c.scale = sender.doubleValue } else { c.opacity = sender.doubleValue }
+        }
+    }
+
+    @objc private func checkChanged(_ sender: NSButton) {
+        guard let key = sender.identifier?.rawValue else { return }
+        let on = sender.state == .on
+        ConfigStore.shared.update { c in
+            switch key {
+            case "alwaysOnTop": c.alwaysOnTop = on
+            case "snapToEdges": c.snapToEdges = on
+            case "draggable": c.draggable = on
+            case "clickShowsCard": c.clickShowsCard = on
+            case "hotkeyEnabled": c.hotkeyEnabled = on
+            default: break
+            }
+        }
+    }
+
+    @objc private func pickAtlas() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            fields["atlasPath"]?.stringValue = url.path
+            ConfigStore.shared.update { $0.atlasPath = url.path }
+        }
+    }
+
+    @objc private func resetDefaults() {
+        ConfigStore.shared.update { $0 = PetConfig() }
+        syncFields()
+    }
+
+    @objc private func closeWindow() { settingsWindow.close() }
+}
+

@@ -1,0 +1,92 @@
+import AppKit
+import Foundation
+
+/// User-editable pet configuration, stored as JSON in Application Support.
+struct PetConfig: Codable, Equatable {
+    var name: String = "小鲸灵"
+    var accentColor: String = "#5279D8"       // hex, used by the default pet and card accents
+    var scale: Double = 1.0                    // 0.5 ... 2.0, sprite multiplier
+    var opacity: Double = 1.0                  // 0.3 ... 1.0, whole-window opacity
+    var alwaysOnTop: Bool = true
+    var snapToEdges: Bool = true
+    var draggable: Bool = true
+    var idleTriggerSeconds: Double = 0         // 0 disables the idle trigger
+    var clickShowsCard: Bool = true
+    var hotkeyEnabled: Bool = true
+    var hotkeyKeyCode: UInt32 = 7              // Carbon kVK_ANSI_V
+    var hotkeyModifiers: UInt32 = 5120         // controlKey (4096) | optionKey (1024)
+    var atlasPath: String = ""                 // optional PNG sprite sheet
+    var frameWidth: Int = 192
+    var frameHeight: Int = 208
+    var framesIdle: Int = 6
+
+    static let storeURL: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let root = dir.appendingPathComponent("WaitPet", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root.appendingPathComponent("pet.json")
+    }()
+
+    static let wordbookURL: URL = {
+        storeURL.deletingLastPathComponent().appendingPathComponent("words.json")
+    }()
+
+    static func load() -> PetConfig {
+        guard let data = try? Data(contentsOf: storeURL),
+              let config = try? JSONDecoder().decode(PetConfig.self, from: data) else { return PetConfig() }
+        return config.clamped
+    }
+
+    func save() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(clamped) { try? data.write(to: Self.storeURL, options: .atomic) }
+    }
+
+    var clamped: PetConfig {
+        var copy = self
+        copy.scale = min(2.0, max(0.5, scale))
+        copy.opacity = min(1.0, max(0.3, opacity))
+        copy.idleTriggerSeconds = min(3600, max(0, idleTriggerSeconds))
+        copy.frameWidth = min(1024, max(16, frameWidth))
+        copy.frameHeight = min(1024, max(16, frameHeight))
+        copy.framesIdle = min(32, max(1, framesIdle))
+        return copy
+    }
+
+    var accent: NSColor { NSColor(hex: accentColor) ?? NSColor(calibratedRed: 0.32, green: 0.47, blue: 0.85, alpha: 1) }
+}
+
+extension NSColor {
+    convenience init?(hex: String) {
+        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        self.init(calibratedRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
+}
+
+@MainActor
+final class ConfigStore {
+    static let shared = ConfigStore()
+    private(set) var config: PetConfig
+    private var observers: [(PetConfig) -> Void] = []
+
+    private init() { config = PetConfig.load() }
+
+    func observe(_ handler: @escaping (PetConfig) -> Void) {
+        observers.append(handler)
+        handler(config)
+    }
+
+    func update(_ mutate: (inout PetConfig) -> Void) {
+        var next = config
+        mutate(&next)
+        next = next.clamped
+        guard next != config else { return }
+        config = next
+        config.save()
+        observers.forEach { $0(next) }
+    }
+}
