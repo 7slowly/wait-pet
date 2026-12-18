@@ -30,6 +30,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var petdexScanTimer: Timer?
     private var knownPetdexSlugs: Set<String> = []
 
+    /// Above full-screen app windows; NSFloatingWindowLevel (3) is hidden in full-screen Spaces.
+    private let overlayLevel = NSWindow.Level.popUpMenu
+
     // MARK: - Lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -105,8 +108,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         petPanel.isOpaque = false
         petPanel.backgroundColor = .clear
         petPanel.hasShadow = false
-        petPanel.level = .floating
-        petPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        petPanel.level = overlayLevel
+        petPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         petPanel.isMovableByWindowBackground = false
         petRenderer = PetRenderer(frame: NSRect(origin: .zero, size: size))
         petRenderer.autoresizingMask = [.width, .height]
@@ -134,8 +137,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         cardPanel.isOpaque = false
         cardPanel.backgroundColor = .clear
         cardPanel.hasShadow = false
-        cardPanel.level = .floating
-        cardPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        cardPanel.level = overlayLevel
+        cardPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         cardPanel.isReleasedWhenClosed = false
         cardView = CardView(frame: NSRect(origin: .zero, size: size))
         cardView.onType = { [weak self] ch in self?.type(ch) }
@@ -161,7 +164,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let origin = petPanel.frame.origin
         petPanel.setFrame(NSRect(x: origin.x, y: origin.y, width: side, height: side), display: true)
         petPanel.alphaValue = CGFloat(config.opacity)
-        petPanel.level = config.alwaysOnTop ? .floating : .normal
+        petPanel.level = config.alwaysOnTop ? overlayLevel : .normal
         if !config.petdexSlug.isEmpty, let pet = Petdex.load(slug: config.petdexSlug, extra: config.petdexDir) {
             petdexPet = pet
             petRenderer.configurePetdex(pet, accent: config.accent)

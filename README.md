@@ -119,6 +119,12 @@ npx petdex@latest install shinchan
 ### 版权与分发
 
 Petdex 明确说明[宠物素材归各自提交者所有、是用户投稿的同人图](https://github.com/crafter-station/petdex#pet-ip-and-takedowns)。所以本仓库与安装包**不附带任何第三方图集**，导入只下载到你本机、仅在本机使用；manifest 缓存在应用数据目录。要分发请自行确认对应宠物的许可或权利人授权。
+## 全屏 / 多桌面显示
+
+macOS 原生全屏会把 App 放进独立 Space，普通 `.floating`（level 3）浮窗会被那个 Space 挡住。因此宠物窗与卡片窗都用 `NSWindow.Level.popUpMenu`（101）+ `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]`（本应用是 `LSUIElement` 菜单栏 App，允许 `fullScreenAuxiliary`），这样可以浮在别的 App 全屏画面与其它桌面之上。Electron 版在 macOS 上调用 `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })` 并把 `alwaysOnTop` 级别提到 `pop-up-menu`。
+
+把自定义里的「始终置顶」关掉就会退回 `.normal`，此时全屏 Space 不再显示宠物，这是预期行为。若个别 App 的全屏层级仍压过它，可把 `overlayLevel` 提到 `NSWindow.Level.screenSaver`（1000）。
+
 ## 新消息感应（只读元信息，默认关闭）
 
 宠物不会变成「监听电脑上所有消息」的监控器。这一版只做**显式开启、只读元信息**的轻量联动：

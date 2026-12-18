@@ -145,6 +145,7 @@ function createPetWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   petWin.setIgnoreMouseEvents(false);
+  if (process.platform === 'darwin') petWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   petWin.loadFile(path.join(__dirname, 'pet.html'));
   petWin.once('ready-to-show', () => { petWin.showInactive(); petWin.webContents.send('waitpet:config', config); });
   petWin.on('closed', () => { petWin = null; });
@@ -155,6 +156,7 @@ function createCardWindow() {
     alwaysOnTop: true, skipTaskbar: true, hasShadow: false, focusable: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
+  if (process.platform === 'darwin') cardWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   cardWin.loadFile(path.join(__dirname, 'card.html'));
   cardWin.on('close', (e) => { if (!app.isQuitting) { e.preventDefault(); hideCard(); } });
   cardWin.on('blur', () => { typing.revealed = false; sendCard(); });
@@ -183,7 +185,8 @@ function applyConfig() {
     const b = petWin.getBounds(); const size = Math.round(112 * config.scale);
     petWin.setBounds({ x: b.x, y: b.y, width: size, height: size });
     petWin.setOpacity(config.opacity);
-    petWin.setAlwaysOnTop(config.alwaysOnTop, 'floating');
+    petWin.setAlwaysOnTop(config.alwaysOnTop, 'pop-up-menu');
+    if (process.platform === 'darwin') petWin.setVisibleOnAllWorkspaces(config.alwaysOnTop, { visibleOnFullScreen: true });
     petWin.webContents.send('waitpet:config', config);
   }
   registerHotkey();
