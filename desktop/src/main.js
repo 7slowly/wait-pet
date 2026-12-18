@@ -138,6 +138,15 @@ function refreshCard() { resetTyping(); if (!deck.order.length || deck.order.len
 function sendCard() { if (cardWin && !cardWin.isDestroyed()) cardWin.webContents.send('waitpet:card', { entry: currentEntry(), language, mode, index: currentIndex, total: list().length, typing, notice: '' }); }
 
 // ---------- windows ----------
+// A tray app keeps running after its windows die (GPU/renderer crash, closed helper).
+// Recreate them on demand instead of letting showCard throw on a null petWin.
+function ensureWindows() {
+  if (!petWin || petWin.isDestroyed()) createPetWindow();
+  if (!cardWin || cardWin.isDestroyed()) createCardWindow();
+  if (petWin && !petWin.isDestroyed()) applyPet();
+  return !!(petWin && !petWin.isDestroyed() && cardWin && !cardWin.isDestroyed());
+}
+
 function createPetWindow() {
   const size = Math.round(112 * config.scale);
   const display = screen.getPrimaryDisplay().workArea;
@@ -152,7 +161,12 @@ function createPetWindow() {
   petWin.setIgnoreMouseEvents(false);
   if (process.platform === 'darwin') petWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   petWin.loadFile(path.join(__dirname, 'pet.html'));
-  petWin.once('ready-to-show', () => { petWin.showInactive(); petWin.webContents.send('waitpet:config', config); });
+  petWin.once('ready-to-show', () => {
+    if (!petWin || petWin.isDestroyed()) return;
+    petWin.showInactive();
+    petWin.webContents.send('waitpet:config', config);
+    broadcastPet();
+  });
   petWin.on('closed', () => { petWin = null; });
 }
 function createCardWindow() {
@@ -168,19 +182,24 @@ function createCardWindow() {
 }
 function showCard() {
   if (cardVisible) { refreshCard(); return; }
-  const pf = petWin.getBounds();
-  const cw = 300, ch = 236;
-  let x = Math.round(pf.x + pf.width / 2 - cw / 2);
-  let y = Math.round(pf.y - ch + 24);
-  const area = screen.getDisplayMatching(pf).workArea;
-  x = Math.min(Math.max(x, area.x + 8), area.x + area.width - cw - 8);
-  y = Math.min(Math.max(y, area.y + 8), area.y + area.height - ch - 8);
-  cardWin.setBounds({ x, y, width: cw, height: ch });
-  cardVisible = true;
-  setState('waiting');
-  refreshCard();
-  cardWin.show();
-  cardWin.focus();
+  try {
+    if (!ensureWindows()) return;
+    const pf = petWin.getBounds();
+    const cw = 300, ch = 236;
+    let x = Math.round(pf.x + pf.width / 2 - cw / 2);
+    let y = Math.round(pf.y - ch + 24);
+    const area = screen.getDisplayMatching(pf).workArea;
+    x = Math.min(Math.max(x, area.x + 8), area.x + area.width - cw - 8);
+    y = Math.min(Math.max(y, area.y + 8), area.y + area.height - ch - 8);
+    cardWin.setBounds({ x, y, width: cw, height: ch });
+    cardVisible = true;
+    setState('waiting');
+    refreshCard();
+    cardWin.show();
+    cardWin.focus();
+  } catch (error) {
+    console.error('[waitpet] showCard failed:', error);
+  }
 }
 function hideCard() { cardVisible = false; if (cardWin && !cardWin.isDestroyed()) cardWin.hide(); if (petWin && !petWin.isDestroyed()) petWin.showInactive(); flashState('review'); }
 function toggleCard() { if (cardVisible) hideCard(); else showCard(); }
@@ -329,7 +348,7 @@ function buildTray() {
   tray = new Tray(icon.resize({ width: 18, height: 18 }));
   tray.setToolTip('WaitPet — 点击宠物开始拼写');
   tray.setContextMenu(Menu.buildFromTemplate(trayTemplate()));
-  tray.on('click', toggleCard);
+  tray.on('click', () => { try { toggleCard(); } catch (error) { console.error('[waitpet] tray click failed:', error); } });
 }
 function switchMode(next) { if (next === mode) return; mode = next; refreshCard(); broadcastConfig(); }
 
@@ -434,5 +453,14 @@ function recalibrate() {
   resetTyping();
 }
 
-app.on('window-all-closed', () => { /* tray app keeps running */ });
+app.on('window-all-closed', () => { setTimeout(() => { try { ensureWindows(); } catch (error) { console.error('[waitpet] window rebuild failed:', error); } }, 300); });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(frameTimer); clearInterval(idleTimer); if (petdexScanTimer) clearInterval(petdexScanTimer); unread.stop(); quotes.stop(); });
+
+// Electron's default uncaught handler opens showErrorBox dialogs repeatedly.
+// Log to a local file instead so a dead window never turns into a modal loop.
+function logError(kind, error) {
+  console.error('[waitpet] ' + kind + ':', error);
+  try { fs.appendFileSync(path.join(SUPPORT_DIR, 'error.log'), new Date().toISOString() + ' ' + kind + ': ' + (error && error.stack ? error.stack : String(error)) + '\n'); } catch {}
+}
+process.on('uncaughtException', (error) => logError('uncaughtException', error));
+process.on('unhandledRejection', (error) => logError('unhandledRejection', error));
