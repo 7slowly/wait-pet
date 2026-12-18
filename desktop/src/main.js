@@ -3,9 +3,31 @@
 const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, screen, nativeImage, dialog, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { execSync } = require('node:child_process');
 const petdex = require('./petdex.js');
 const unread = require('./unread.js');
 const quotes = require('./quotes.js');
+
+// ---- Never coexist with the installed native app or another dev instance ----
+// Duplicate tray icons were caused by a leftover `npm run start` process plus
+// /Applications/WaitPet.app. Refuse to start in both cases.
+if (!app.requestSingleInstanceLock()) {
+  console.warn('[waitpet] another Electron instance is already running; exiting');
+  process.exit(0);
+}
+function nativeAppRunning() {
+  if (process.platform !== 'darwin') return false;
+  try {
+    const out = execSync('pgrep -f "/Applications/WaitPet.app/Contents/MacOS/WaitPet" || true', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.trim().split(/\s+/).some(Boolean);
+  } catch { return false; }
+}
+if (nativeAppRunning() && process.env.WAITPET_ALLOW_DEV !== '1') {
+  console.warn('[waitpet] native WaitPet.app is running; dev build will not start (avoids duplicate tray icons). Exit WaitPet from the menu bar first, or set WAITPET_ALLOW_DEV=1 to override.');
+  process.exit(0);
+}
+// Smoke tests set this so they never add a menu-bar icon at all.
+const NO_TRAY = process.env.WAITPET_TEST_NO_TRAY === '1';
 
 const SUPPORT_DIR = app.getPath('userData');
 const CONFIG_PATH = path.join(SUPPORT_DIR, 'pet.json');
@@ -344,9 +366,10 @@ function trayTemplate() {
 }
 
 function buildTray() {
+  if (NO_TRAY) return;
   const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'trayTemplate.png'));
   tray = new Tray(icon.resize({ width: 18, height: 18 }));
-  tray.setToolTip('WaitPet — 点击宠物开始拼写');
+  tray.setToolTip(process.env.WAITPET_ALLOW_DEV === '1' ? 'WaitPet (dev) — 点击宠物开始拼写' : 'WaitPet — 点击宠物开始拼写');
   tray.setContextMenu(Menu.buildFromTemplate(trayTemplate()));
   tray.on('click', () => { try { toggleCard(); } catch (error) { console.error('[waitpet] tray click failed:', error); } });
 }

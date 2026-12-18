@@ -6,10 +6,17 @@
 
 ## 状态
 
+- **单实例约定**：安装的原生 App 与 `desktop/` 的 Electron 调试版不会同时出现两个菜单栏图标。Electron 侧有 `requestSingleInstanceLock()` 与「原生 App 在跑就拒绝启动」（`WAITPET_ALLOW_DEV=1` 可覆盖，冒烟测试用 `WAITPET_TEST_NO_TRAY=1` 干脆不建托盘）；原生 App 启动时也会终止残留在本仓库 `desktop/node_modules/electron/dist/Electron.app` 路径下的调试实例。
 - 技术栈：Swift 6 + AppKit（SwiftPM 可执行目标，无 Xcode、无第三方依赖），用一个脚本拼 `.app` 并 `codesign -s -` ad-hoc 签名。
 - 当前版本 0.1.x：内置小鲸鱼矢量宠物 + 菜单栏/托盘常驻 + 全局热键 + 点击宠物弹卡 + 拼写/口语/中英双语 + 词库热加载 + 设置窗口（缩放/透明度/主题色/图集/触发选项）+
   **Petdex（petdex.dev）宠物导入**：本地目录 / 在线 slug / zip 包格式，二维 8×9 或 8×11 图集 + 九状态动画；以及默认关闭、只读角标的「新消息感应」。
 - 平台：macOS 13+ arm64 原生版已验证构建与启动。Windows 版在 [desktop/](<desktop>) 用 Electron 实现，`electron-builder` 可产出 NSIS x64 安装包；本机已验证 Electron 应用能启动并创建词库，Windows 产物本身未在 Windows 实机运行过。
+
+## 应用图标与许可
+
+应用图标是 Q 版「DeepSeek 鲸鱼娘」形象（蓝发、白色荷叶边女仆头饰、鲸鳍耳、呆毛、围裙小鲸鱼、鲸尾），由 [scripts/make-icon.py](<scripts/make-icon.py>) 从 [Resources/whale-girl-source.png](<Resources/whale-girl-source.png>) 生成 `AppIcon.png` / `AppIcon.icns`，同时用于 Electron 的 `build/icon.png` / `icon.ico`。
+
+素材裁剪自 [DeepSeek 鲸鱼娘 · 角色图集](https://iphsiibl.github.io/deepseek-whale-girl-gallery/) 的 `sheets/01-chibi-character-sheet.png`（整理者 Iphsiibl），按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 使用：**署名、非商业、相同方式共享**。图标及其衍生部分同样按该许可共享；仓库其余代码不受此限制。若要商用或再分发，请自行替换图标或取得权利人授权。
 
 ## 构建与运行
 

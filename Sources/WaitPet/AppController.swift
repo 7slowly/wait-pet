@@ -39,6 +39,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        terminateDevInstances()
         FirstRun.installExampleWordbook()
         book = WordbookSource.shared.reload()
         buildStatusItem()
@@ -54,6 +55,19 @@ final class AppController: NSObject, NSApplicationDelegate {
         WatchPaths.shared.start { [weak self] in self?.reloadWordbook() }
         startTimers()
         startPetdexScanner()
+    }
+
+    /// A leftover `npm run start` dev build draws a second menu-bar icon.
+    /// Only Electron apps whose bundle lives inside our own repo are terminated.
+    private func terminateDevInstances() {
+        for app in NSWorkspace.shared.runningApplications {
+            guard let path = app.bundleURL?.path,
+                  path.contains("wait-pet/desktop/node_modules/electron/dist/Electron.app"),
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { continue }
+            // NSRunningApplication.terminate() asks politely and Electron can ignore it;
+            // a POSIX SIGTERM reliably ends the dev process (helpers exit with it).
+            kill(app.processIdentifier, SIGTERM)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -888,4 +902,3 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func closeWindow() { settingsWindow.close() }
 }
-

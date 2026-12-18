@@ -1,38 +1,77 @@
 #!/usr/bin/env python3
-"""Generate the original WaitPet app icon (macOS .icns) with Pillow + iconutil.
+"""Generate the WaitPet app icon (macOS .icns) from the whale-girl character sheet.
 
-No external assets, no embedded scripts or fonts: a rounded-square gradient tile
-with the same little whale mascot the app draws in its pet window.
+Source: Resources/whale-girl-source.png, cropped from sheets/01-chibi-character-sheet.png
+in the "DeepSeek 鲸鱼娘 · 角色图集" gallery (https://iphsiibl.github.io/deepseek-whale-girl-gallery/),
+CC BY-NC-SA 4.0. The icon keeps the character recognizable at 16px: blue hair,
+white maid headdress, whale-fin ears, ahoge, apron whale and whale tail.
 """
 import os
 import subprocess
 import tempfile
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOURCE = os.path.join(ROOT, "Resources", "whale-girl-source.png")
 OUT_PNG = os.path.join(ROOT, "Resources", "AppIcon.png")
 OUT_ICNS = os.path.join(ROOT, "Resources", "AppIcon.icns")
-S = 2048  # supersampled canvas; final master is 1024
+S = 2048  # supersampled; final master is 1024
 
 
 def lerp(a, b, t):
     return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
 
 
+def cutout(src):
+    """Remove only the near-white background connected to the image edges.
+
+    A plain color key would also erase the white maid headdress and apron,
+    so flood fill from the borders instead.
+    """
+    from collections import deque
+    src = src.convert("RGBA")
+    w, h = src.size
+    px = src.load()
+    near = bytearray(w * h)
+    for y in range(h):
+        for x in range(w):
+            r, g, b, _ = px[x, y]
+            near[y * w + x] = 1 if (min(r, g, b) > 225 and max(r, g, b) - min(r, g, b) < 28) else 0
+    queue = deque()
+    for x in range(w):
+        queue.append((x, 0)); queue.append((x, h - 1))
+    for y in range(h):
+        queue.append((0, y)); queue.append((w - 1, y))
+    seen = bytearray(w * h)
+    while queue:
+        x, y = queue.popleft()
+        k = y * w + x
+        if seen[k] or not near[k]:
+            continue
+        seen[k] = 1
+        px[x, y] = (px[x, y][0], px[x, y][1], px[x, y][2], 0)
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                nk = ny * w + nx
+                if not seen[nk] and near[nk]:
+                    queue.append((nx, ny))
+    alpha = src.getchannel("A").filter(ImageFilter.GaussianBlur(0.8))
+    src.putalpha(alpha)
+    return src
+
+
 def main():
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
 
     # Soft shadow under the squircle.
     shadow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(shadow)
-    sd.rounded_rectangle((150, 190, S - 150, S - 90), radius=470, fill=(24, 44, 96, 120))
+    ImageDraw.Draw(shadow).rounded_rectangle((150, 190, S - 150, S - 90), radius=470, fill=(6, 16, 40, 150))
     img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(70)))
 
-    # Gradient rounded-square tile.
+    # Deep-blue gradient tile (gallery theme colors #122a4f -> #0a1428).
     tile = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     px = tile.load()
-    top, bottom = (150, 205, 248), (67, 100, 205)
+    top, bottom = (36, 84, 150), (10, 20, 40)
     for y in range(S):
         c = lerp(top, bottom, min(1.0, max(0.0, y / (S - 1))))
         for x in range(S):
@@ -40,31 +79,24 @@ def main():
     mask = Image.new("L", (S, S), 0)
     ImageDraw.Draw(mask).rounded_rectangle((128, 128, S - 128, S - 128), radius=460, fill=255)
     img.paste(tile, (0, 0), mask)
+
+    # Cyan halo behind the character for contrast against blue hair.
+    halo = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(halo)
+    hd.ellipse((420, 300, S - 420, S - 300), fill=(95, 200, 255, 60))
+    halo = halo.filter(ImageFilter.GaussianBlur(150))
+    halo.putalpha(ImageChops.multiply(halo.getchannel("A"), mask))
+    img.alpha_composite(halo)
+
+    # Character, scaled to the squircle with a comfortable margin.
+    char = cutout(Image.open(SOURCE))
+    target_h = 1480
+    target_w = int(char.width * target_h / char.height)
+    char = char.resize((target_w, target_h), Image.LANCZOS)
+    img.alpha_composite(char, ((S - target_w) // 2, (S - target_h) // 2 + 60))
+
     draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle((128, 128, S - 128, S - 128), radius=460, outline=(255, 255, 255, 90), width=10)
-
-    # Whale: deep-blue rounded body, small tail fin and spout tuft.
-    body = (48, 82, 178, 255)
-    draw.rounded_rectangle((520, 700, 1560, 1420), radius=330, fill=body)
-    draw.polygon([(560, 1080), (330, 900), (350, 1290)], fill=body)  # tail fin
-    draw.ellipse((980, 560, 1120, 760), fill=body)  # spout tuft
-    draw.ellipse((1060, 500, 1160, 690), fill=body)
-
-    # Subtle belly sheen composited as a real translucent layer.
-    sheen = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(sheen).ellipse((760, 1240, 1320, 1390), fill=(255, 255, 255, 34))
-    img.alpha_composite(sheen)
-    draw = ImageDraw.Draw(img)
-
-    # Eyes and smile.
-    for cx in (820, 1220):
-        draw.ellipse((cx - 78, 900, cx + 78, 1056), fill=(255, 255, 255, 255))
-        draw.ellipse((cx - 28, 948, cx + 28, 1004), fill=(30, 42, 86, 255))
-    draw.arc((900, 1090, 1140, 1290), start=20, end=160, fill=(255, 255, 255, 255), width=20)
-
-    # A few bubbles, restrained palette, no text.
-    for (cx, cy, r, a) in [(1500, 620, 34, 150), (1600, 760, 20, 110), (1460, 500, 16, 90)]:
-        draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 255, 255, a), width=8)
+    draw.rounded_rectangle((128, 128, S - 128, S - 128), radius=460, outline=(180, 220, 255, 110), width=10)
 
     master = img.resize((1024, 1024), Image.LANCZOS)
     master.save(OUT_PNG)
