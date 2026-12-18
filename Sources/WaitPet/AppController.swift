@@ -51,6 +51,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
         unregisterHotkey()
+        UnreadWatcher.shared.stop()
     }
 
     // MARK: - Build UI
@@ -77,6 +78,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         importDir.target = self; menu.addItem(importDir)
         let reload = NSMenuItem(title: "重新加载词库", action: #selector(reloadWordbook), keyEquivalent: "r")
         reload.target = self; menu.addItem(reload)
+        menu.addItem(.separator())
+        let unread = NSMenuItem(title: "开启 / 关闭 新消息感应（只读角标）", action: #selector(toggleUnreadWatcher), keyEquivalent: "u")
+        unread.target = self; menu.addItem(unread)
+        let privacy = NSMenuItem(title: "辅助功能授权设置…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
+        privacy.target = self; menu.addItem(privacy)
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 WaitPet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
@@ -160,8 +166,49 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         petRenderer.setState(petState, pet: petdexPet)
         if config.hotkeyEnabled { registerHotkey() } else { unregisterHotkey() }
+        configureUnreadWatcher()
         refreshCard()
     }
+
+    // MARK: - New-message awareness (metadata only)
+
+    private func configureUnreadWatcher() {
+        if config.unreadWatcherEnabled {
+            if !UnreadWatcher.isTrusted {
+                statusItem.button?.toolTip = "WaitPet — 新消息感应需要「辅助功能」授权（菜单栏可打开设置）"
+            }
+            UnreadWatcher.shared.start(appNames: config.unreadAppList, pollSeconds: config.unreadPollSeconds) { [weak self] total, hasNew in
+                Task { @MainActor in self?.unreadChanged(total, hasNew: hasNew) }
+            }
+        } else {
+            UnreadWatcher.shared.stop()
+            statusItem.button?.title = "🐳"
+            statusItem.button?.toolTip = "WaitPet — 点击宠物开始拼写"
+        }
+    }
+
+    private func unreadChanged(_ total: Int, hasNew: Bool) {
+        statusItem.button?.title = total > 0 ? "🐳 \(min(total, 99))" : "🐳"
+        statusItem.button?.toolTip = total > 0
+            ? "WaitPet — 检测到 \(total) 条未读角标（只读窗口标题数字）"
+            : "WaitPet — 点击宠物开始拼写"
+        if hasNew {
+            flashState("waving")
+        } else if total == 0, petState == "waving" {
+            setState(cardVisible ? "waiting" : "idle")
+        }
+    }
+
+    @objc private func toggleUnreadWatcher() {
+        if !config.unreadWatcherEnabled && !UnreadWatcher.isTrusted {
+            UnreadWatcher.requestPermission()
+            notify(title: "需要辅助功能授权",
+                  text: "请在 系统设置 → 隐私与安全性 → 辅助功能 里勾选 WaitPet，再开启「新消息感应」。本功能只读取窗口标题里的未读数字，不读消息正文、不联网、不落盘。")
+        }
+        ConfigStore.shared.update { $0.unreadWatcherEnabled.toggle() }
+    }
+
+    @objc private func openAccessibilitySettings() { UnreadWatcher.openPrivacySettings() }
 
     // MARK: - Wordbook and card state
 
@@ -317,6 +364,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         reload.target = self; menu.addItem(reload)
         let petdex = NSMenuItem(title: "导入 Petdex 宠物…", action: #selector(importSlugPrompt), keyEquivalent: "")
         petdex.target = self; menu.addItem(petdex)
+        let unread = NSMenuItem(title: "开启 / 关闭 新消息感应", action: #selector(toggleUnreadWatcher), keyEquivalent: "")
+        unread.target = self; menu.addItem(unread)
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 WaitPet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         NSMenu.popUpContextMenu(menu, with: event, for: petView)
@@ -544,7 +593,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         let box = NSStackView(views: [check("alwaysOnTop", "始终置顶"), check("snapToEdges", "拖动后吸附屏幕边缘"),
                                        check("draggable", "允许拖动"), check("clickShowsCard", "点击宠物弹出单词卡"),
-                                       check("hotkeyEnabled", "启用全局热键 Ctrl+Option+V")])
+                                       check("hotkeyEnabled", "启用全局热键 Ctrl+Option+V"),
+                                       check("unreadWatcherEnabled", "有未读消息时挥手（需辅助功能授权，只读角标）")])
         box.orientation = .vertical
         box.alignment = .leading
         stack.addArrangedSubview(box)
@@ -565,6 +615,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         importRow.addArrangedSubview(NSButton(title: "导入本地目录…", target: NSApp.delegate, action: #selector(AppController.importDirectory)))
         stack.addArrangedSubview(importRow)
         stack.addArrangedSubview(row("本地宠物根目录（可选）", textField("petdexDir")))
+
+        let unreadLabel = NSTextField(labelWithString: "新消息感应（只读元信息，默认关闭）")
+        unreadLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        stack.addArrangedSubview(unreadLabel)
+        stack.addArrangedSubview(row("监视的 App 名（逗号分隔）", textField("unreadApps")))
+        stack.addArrangedSubview(row("轮询秒数（2–60）", textField("unreadPollSeconds", width: 60)))
+        let auth = NSButton(title: "请求辅助功能授权…", target: self, action: #selector(requestAccessibility))
+        stack.addArrangedSubview(auth)
+        let unreadHint = NSTextField(wrappingLabelWithString: "只通过 macOS 辅助功能读取指定 App 的窗口标题里形如「(3) / 未读 3」的数字，用来切换宠物动作；不读取消息正文、不读取聊天数据库、不联网、不落盘。未授权时保持静默。工作电脑请先确认公司合规要求。")
+        unreadHint.font = .systemFont(ofSize: 11)
+        unreadHint.textColor = .secondaryLabelColor
+        unreadHint.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        stack.addArrangedSubview(unreadHint)
 
         let hint = NSTextField(wrappingLabelWithString: "词库：~/Library/Application Support/WaitPet/words.json（改完自动热加载）。Petdex 图集缓存在同目录 pets/<slug>/；素材版权归各自提交者，仅在本机导入使用，不随应用分发。图集留空且未设 slug 时使用内置小鲸鱼。")
         hint.font = .systemFont(ofSize: 11)
@@ -609,6 +672,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         checks["draggable"]?.state = c.draggable ? .on : .off
         checks["clickShowsCard"]?.state = c.clickShowsCard ? .on : .off
         checks["hotkeyEnabled"]?.state = c.hotkeyEnabled ? .on : .off
+        checks["unreadWatcherEnabled"]?.state = c.unreadWatcherEnabled ? .on : .off
+        fields["unreadApps"]?.stringValue = c.unreadApps
+        fields["unreadPollSeconds"]?.stringValue = String(Int(c.unreadPollSeconds))
     }
 
     @objc private func fieldChanged(_ sender: NSTextField) {
@@ -625,6 +691,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             case "framesIdle": c.framesIdle = Int(value) ?? c.framesIdle
             case "petdexSlug": c.petdexSlug = value
             case "petdexDir": c.petdexDir = value
+            case "unreadApps": c.unreadApps = value
+            case "unreadPollSeconds": c.unreadPollSeconds = Double(value) ?? c.unreadPollSeconds
             default: break
             }
         }
@@ -647,10 +715,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             case "draggable": c.draggable = on
             case "clickShowsCard": c.clickShowsCard = on
             case "hotkeyEnabled": c.hotkeyEnabled = on
+            case "unreadWatcherEnabled": c.unreadWatcherEnabled = on
             default: break
             }
         }
     }
+
+    @objc private func requestAccessibility() { UnreadWatcher.requestPermission() }
 
     @objc private func pickAtlas() {
         let panel = NSOpenPanel()

@@ -4,6 +4,7 @@ const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, screen, nativeI
 const path = require('node:path');
 const fs = require('node:fs');
 const petdex = require('./petdex.js');
+const unread = require('./unread.js');
 
 const SUPPORT_DIR = app.getPath('userData');
 const CONFIG_PATH = path.join(SUPPORT_DIR, 'pet.json');
@@ -15,6 +16,7 @@ const DEFAULT_CONFIG = {
   idleTriggerSeconds: 0, hotkeyEnabled: true, hotkey: 'CommandOrControl+Alt+V',
   atlasPath: '', frameWidth: 192, frameHeight: 208, framesIdle: 6,
   petdexSlug: '', petdexDir: '',
+  unreadWatcherEnabled: false, unreadApps: '企业微信,微信,WeChat,WeCom', unreadPollSeconds: 3,
 };
 
 let config = { ...DEFAULT_CONFIG };
@@ -57,6 +59,7 @@ function clampConfig(c) {
     frameWidth: Math.min(1024, Math.max(16, parseInt(c.frameWidth, 10) || 192)),
     frameHeight: Math.min(1024, Math.max(16, parseInt(c.frameHeight, 10) || 208)),
     framesIdle: Math.min(32, Math.max(1, parseInt(c.framesIdle, 10) || 6)),
+    unreadPollSeconds: Math.min(60, Math.max(2, Number(c.unreadPollSeconds) || 3)),
   };
 }
 function saveConfig(next) {
@@ -184,6 +187,7 @@ function applyConfig() {
   }
   registerHotkey();
   applyPet();
+  unread.start(config, unreadChanged);
 }
 
 // ---------- Petdex pet & nine animation states ----------
@@ -243,6 +247,13 @@ function idleTick() {
   if (Date.now() - lastActivity >= config.idleTriggerSeconds * 1000) { idleFired = true; showCard(); }
 }
 
+// ---------- New-message awareness (metadata only) ----------
+function unreadChanged(total, hasNew) {
+  if (tray) tray.setToolTip(total > 0 ? `WaitPet — 检测到 ${total} 条未读角标（只读窗口标题数字）` : 'WaitPet — 点击宠物开始拼写');
+  if (hasNew) flashState('waving');
+  else if (total === 0 && petState === 'waving') setState(cardVisible ? 'waiting' : 'idle');
+}
+
 // ---------- tray & menu ----------
 function buildTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'trayTemplate.png'));
@@ -255,6 +266,7 @@ function buildTray() {
     { label: '口语模式', type: 'radio', checked: mode === 'phrase', click: () => switchMode('phrase') },
     { type: 'separator' },
     { label: '重新加载词库', click: reloadWordbook },
+    { label: '新消息感应（只读窗口标题角标）', type: 'checkbox', checked: config.unreadWatcherEnabled, click: (item) => saveConfig({ unreadWatcherEnabled: item.checked }) },
     { label: '导入 Petdex 宠物…', click: createImportWindow },
     { label: '打开配置目录', click: () => shell.openPath(SUPPORT_DIR) },
     { label: '退出 WaitPet', click: () => { app.isQuitting = true; app.quit(); } },
@@ -364,4 +376,4 @@ function recalibrate() {
 }
 
 app.on('window-all-closed', () => { /* tray app keeps running */ });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(frameTimer); clearInterval(idleTimer); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(frameTimer); clearInterval(idleTimer); unread.stop(); });

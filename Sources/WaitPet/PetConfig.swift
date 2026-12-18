@@ -21,6 +21,9 @@ struct PetConfig: Codable, Equatable {
     var framesIdle: Int = 6
     var petdexSlug: String = ""                // active Petdex pet (empty = built-in/legacy)
     var petdexDir: String = ""                // extra local pet directory
+    var unreadWatcherEnabled: Bool = false    // opt-in Accessibility badge awareness
+    var unreadApps: String = "企业微信,微信,WeChat,WeCom"
+    var unreadPollSeconds: Double = 3.0
 
     static let storeURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -54,10 +57,15 @@ struct PetConfig: Codable, Equatable {
         copy.frameWidth = min(1024, max(16, frameWidth))
         copy.frameHeight = min(1024, max(16, frameHeight))
         copy.framesIdle = min(32, max(1, framesIdle))
+        copy.unreadPollSeconds = min(60, max(2, unreadPollSeconds))
         return copy
     }
 
     var accent: NSColor { NSColor(hex: accentColor) ?? NSColor(calibratedRed: 0.32, green: 0.47, blue: 0.85, alpha: 1) }
+
+    var unreadAppList: [String] {
+        unreadApps.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
 }
 
 extension NSColor {

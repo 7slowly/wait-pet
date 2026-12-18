@@ -8,7 +8,7 @@
 
 - 技术栈：Swift 6 + AppKit（SwiftPM 可执行目标，无 Xcode、无第三方依赖），用一个脚本拼 `.app` 并 `codesign -s -` ad-hoc 签名。
 - 当前版本 0.1.x：内置小鲸鱼矢量宠物 + 菜单栏/托盘常驻 + 全局热键 + 点击宠物弹卡 + 拼写/口语/中英双语 + 词库热加载 + 设置窗口（缩放/透明度/主题色/图集/触发选项）+
-  **Petdex（petdex.dev）宠物导入**：本地目录 / 在线 slug / zip 包格式，二维 8×9 或 8×11 图集 + 九状态动画。
+  **Petdex（petdex.dev）宠物导入**：本地目录 / 在线 slug / zip 包格式，二维 8×9 或 8×11 图集 + 九状态动画；以及默认关闭、只读角标的「新消息感应」。
 - 平台：macOS 13+ arm64 原生版已验证构建与启动。Windows 版在 [desktop/](<desktop>) 用 Electron 实现，`electron-builder` 可产出 NSIS x64 安装包；本机已验证 Electron 应用能启动并创建词库，Windows 产物本身未在 Windows 实机运行过。
 
 ## 构建与运行
@@ -29,6 +29,7 @@ open .build/WaitPet.app         # 首次打开（ad-hoc 签名）
 | 菜单栏 🐳 | 显示或隐藏单词卡、切换模式、打开自定义、重载词库、退出 |
 | `Ctrl+Option+V` | 全局热键呼出或隐藏单词卡（macOS 原生版 Carbon 注册，无需辅助功能授权；Electron 版用 `globalShortcut`） |
 | 导入宠物 | macOS：菜单栏 / 右键 / 设置窗口的「导入 Petdex 宠物…」；Windows：托盘「导入 Petdex 宠物…」 |
+| 新消息感应 | 设置窗口或菜单开启后，只读指定 App 窗口标题里的未读数字；有新数字时宠物挥手（默认关闭，见下文） |
 | 卡片 `↻` / `中·双语·EN` / `单词·口语` / `×` | 强制重载词库 / 循环切换释义语言 / 切换词库模式 / 隐藏 |
 | 拼写输入 | `Backspace`/`Delete` 退一个字母，`Enter` 清空，`Tab` 看答案，`Esc` 隐藏；口语模式自动跳过空格 |
 
@@ -106,6 +107,17 @@ open .build/WaitPet.app         # 首次打开（ad-hoc 签名）
 ### 版权与分发
 
 Petdex 明确说明[宠物素材归各自提交者所有、是用户投稿的同人图](https://github.com/crafter-station/petdex#pet-ip-and-takedowns)。所以本仓库与安装包**不附带任何第三方图集**，导入只下载到你本机、仅在本机使用；manifest 缓存在应用数据目录。要分发请自行确认对应宠物的许可或权利人授权。
+## 新消息感应（只读元信息，默认关闭）
+
+宠物不会变成「监听电脑上所有消息」的监控器。这一版只做**显式开启、只读元信息**的轻量联动：
+
+- macOS 原生版：[Sources/WaitPet/UnreadWatcher.swift](<Sources/WaitPet/UnreadWatcher.swift>) 在用户显式授予 **系统设置 → 隐私与安全性 → 辅助功能** 后，只读取配置里点名 App 的**窗口标题**，用正则提取 `(3)` / `（3）` / `[3]` / `未读 3` / `3 条未读` 这类角标数字并累加；**不读消息正文、不读 AX 文本控件、不读聊天数据库、不联网、不落盘**。未授权时完全静默、不反复弹授权框。
+- 数字增加时宠物切到 `waving` 挥手（约 1.3 秒后回到 `idle` / `waiting`），菜单栏图标显示 `🐳 3` 之类的计数；清零后回到待机。
+- 配置：`unreadWatcherEnabled`（默认 `false`）、`unreadApps`（默认 `企业微信,微信,WeChat,WeCom`）、`unreadPollSeconds`（2–60，默认 3）。设置窗口里有勾选框、App 名、轮询秒数与「请求辅助功能授权…」按钮；菜单栏与宠物右键菜单都能开关。
+- Windows / Electron 版：[desktop/src/unread.js](<desktop/src/unread.js>) 只在 Windows 上通过 PowerShell 读**可见窗口标题**（同样只取角标数字），托盘菜单有勾选框；macOS/Linux 的 Electron 构建不做这个，交给原生版。
+
+**边界**：这不是「监听所有消息」。工作电脑上用企业微信前请先确认公司合规要求；客户端标题格式不同可能识别不到未读数（识别不到就是 0，不会去抓正文）。更稳妥的正规做法是走企业微信官方机器人 / 应用消息 API 推事件。
+
 ## 与 DSH 的关系
 
 - 本应用完全独立；DSH 插件 `wait-words`（同账号的 `dsh-plugins` 仓库）是另一形态：装在 DSH 里、由 `useSessions` 判定会话运行态、渲染在 `shell.overlay`。
@@ -125,7 +137,7 @@ npm run pack:dir-win             # 只出 dist/win-unpacked 免安装目录
 ```
 
 - Windows 配置文件在 `%APPDATA%\WaitPet\pet.json`，词库在 `%APPDATA%\WaitPet\words.json`（首次启动会把随包词库写进去）。
-- 与原生版差异：没有宠物右键菜单（改 `pet.json` 后重启，或用托盘「导入 Petdex 宠物…」窗口）；空闲触发用渲染层的活动事件计时；macOS 上会跳过全局热键注册（`Cmd+Option+V` 与系统冲突）。
+- 与原生版差异：没有宠物右键菜单（改 `pet.json` 后重启，或用托盘「导入 Petdex 宠物…」窗口）；空闲触发用渲染层的活动事件计时；macOS 上会跳过全局热键注册（`Cmd+Option+V` 与系统冲突）；新消息感应仅 Windows 有（PowerShell 读窗口标题），非 Windows 保持静默。
 - Petdex 导入同样支持：托盘菜单打开导入窗口（在线 slug、选择本地目录、切换已安装宠物），`src/petdex.js` 负责 manifest / 图集尺寸解析 / 九状态，`src/pet.js` 用 CSS `background-position` 切二维图集。
 - 若想换成更轻的原生 Windows 实现，可选路线对比：
 
@@ -148,7 +160,8 @@ Sources/WaitPet/
   CardModel.swift     Entry / Wordbook / Mode / GlossLanguage / WordDeck / TypingState
   Wordbook.swift      词库解析、候选路径、热加载监听、首次运行写入
   Petdex.swift        Petdex manifest / 本地目录 / pet.json 解析、在线安装、九状态网格
+  UnreadWatcher.swift 可选的辅助功能未读角标感应（只读窗口标题）
 Resources/            Info.plist、words.json、phrases.json
 scripts/build-app.sh  编译 release + 拼 .app + ad-hoc 签名
-desktop/              Electron 版：src/（main、preload、petdex、pet.*、card.*、import.*）、assets/、build/（图标）、electron-builder.yml
+desktop/              Electron 版：src/（main、preload、petdex、unread、pet.*、card.*、import.*）、assets/、build/（图标）、electron-builder.yml
 ```
