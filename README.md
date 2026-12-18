@@ -137,9 +137,10 @@ Petdex 明确说明[宠物素材归各自提交者所有、是用户投稿的同
 | 半阈值异动或量比 ≥ 2.5 | `waving` |
 | 横盘 | `idle` / `waiting` |
 
-- 数据源：`westock quote sh600519,sz300750,sh000300`（支持批量、代码必须带 `sh/sz/bj/hk/us` 前缀），输出结构化 Markdown 表；[Sources/WaitPet/QuoteWatcher.swift](<Sources/WaitPet/QuoteWatcher.swift>) 与 [desktop/src/quotes.js](<desktop/src/quotes.js>) 只解析固定列。GUI App 不继承 shell PATH，会自动探测 `~/.local/bin/westock` 等，也可用 `westockPath` 指定。
-- 配置：`quoteWatcherEnabled`（默认 `false`）、`watchlist`、`quotePollSeconds`（30–600，默认 60）、`alertPercent`（默认 2.0）、`quoteTradingHoursOnly`（默认 `true`，只在 A 股交易日 9:15–11:35 / 12:55–15:10 轮询）、`westockPath`。
+- 数据源：`westock quote sh588000,sh512480,sz159949`（科创50ETF华夏 / 半导体ETF国联安 / 创业板50ETF华安，支持批量、代码必须带 `sh/sz/bj/hk/us` 前缀），输出结构化 Markdown 表；[Sources/WaitPet/QuoteWatcher.swift](<Sources/WaitPet/QuoteWatcher.swift>) 与 [desktop/src/quotes.js](<desktop/src/quotes.js>) 只解析固定列。GUI App 不继承 shell PATH，会自动探测 `~/.local/bin/westock` 等，也可用 `westockPath` 指定。
+- 配置：`quoteWatcherEnabled`（默认 `false`）、`watchlist`（默认 `sh588000,sh512480,sz159949`）、`quotePollSeconds`（30–600，默认 60）、`alertPercent`（默认 2.0）、`quoteTradingHoursOnly`（默认 `true`，只在 A 股交易日 9:15–11:35 / 12:55–15:10 轮询）、`westockPath`。
 - 入口：macOS 菜单栏 `🐳` →「盯盘模式（westock 行情）」/「立即刷新行情」/「行情快照」子菜单；设置窗口里有全部字段。Electron 托盘菜单同样有勾选框与快照子菜单。菜单栏图标显示涨跌幅最大的那只，如 `🐳 +1.32%`。
+- **点击宠物的交互**：弹出的卡片顶部有一行行情摘要（三只涨跌幅），点卡片上的「行情」按钮切到完整行情面板（名称 / 现价 / 涨跌幅），点「单词」或「口语」回到拼写；行情面板打开时会立即刷新一次数据。每张卡片都随轮询更新，键盘拼写键在行情视图下不生效。
 - 边界：**只做客观行情提醒，不构成投资建议**；不代下单、不上传持仓、不落盘行情数据。行情可能有延迟，以交易所官方为准；工作电脑请先确认公司合规要求。同花顺官方 iFinD 需付费授权，本项目没有逆向或抓取同花顺客户端接口。
 ## 全屏 / 多桌面显示
 

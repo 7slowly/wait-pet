@@ -180,6 +180,7 @@ final class CardView: NSView {
     var onLanguage: (() -> Void)?
     var onMode: ((Mode) -> Void)?
     var onRefresh: (() -> Void)?
+    var onQuoteView: ((Bool) -> Void)?
 
     private(set) var entry: Entry?
     private(set) var language: GlossLanguage = .zh
@@ -190,9 +191,19 @@ final class CardView: NSView {
     private(set) var notice = ""
     private(set) var statusMessage = ""
     private var buttons: [(rect: NSRect, action: () -> Void)] = []
+    private(set) var quotes: [Quote] = []
+    private(set) var quoteWatcherEnabled = false
+    private(set) var showQuotes = false
 
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
+
+    func setQuotes(_ quotes: [Quote], enabled: Bool) {
+        self.quotes = quotes
+        self.quoteWatcherEnabled = enabled
+        if !enabled { showQuotes = false }
+        needsDisplay = true
+    }
 
     func update(entry: Entry?, language: GlossLanguage, mode: Mode, index: Int, total: Int,
                 notice: String, statusMessage: String, typing: TypingState) {
@@ -219,6 +230,7 @@ final class CardView: NSView {
         if event.keyCode == 36 || event.keyCode == 76 { onClear?(); return }
         guard let chars = event.charactersIgnoringModifiers, let first = chars.first else { return }
         if first == " " { return }
+        if showQuotes { return }
         if first.isLetter { onType?(first) }
     }
 
@@ -245,7 +257,7 @@ final class CardView: NSView {
         let tertiary = NSColor(calibratedRed: 0.58, green: 0.61, blue: 0.66, alpha: 1)
         let green = NSColor(calibratedRed: 0.12, green: 0.55, blue: 0.25, alpha: 1)
 
-        drawText("等待时的单词卡", at: CGPoint(x: 18, y: h - 30), font: .systemFont(ofSize: 13, weight: .semibold), color: ink)
+        drawText(showQuotes ? "行情快照" : "等待时的单词卡", at: CGPoint(x: 18, y: h - 30), font: .systemFont(ofSize: 13, weight: .semibold), color: ink)
         let progress = total > 0 ? "\(index + 1) / \(total)" : "—"
         let progressWidth = textWidth(progress, font: .systemFont(ofSize: 11))
         drawText(progress, at: CGPoint(x: w - 96 - progressWidth, y: h - 28), font: .systemFont(ofSize: 11), color: tertiary)
@@ -258,13 +270,34 @@ final class CardView: NSView {
         for m in Mode.allCases {
             let title = m.title
             let bw = textWidth(title, font: .systemFont(ofSize: 11, weight: .medium)) + 20
-            let active = m == mode
-            addButton(title, x: mx, y: h - 64, size: CGSize(width: bw, height: 22), active: active) { self.onMode?(m) }
+            let active = !showQuotes && m == mode
+            addButton(title, x: mx, y: h - 64, size: CGSize(width: bw, height: 22), active: active) {
+                self.showQuotes = false
+                self.onMode?(m)
+            }
             mx += bw + 6
+        }
+        let qbw = textWidth("行情", font: .systemFont(ofSize: 11, weight: .medium)) + 20
+        addButton("行情", x: mx, y: h - 64, size: CGSize(width: qbw, height: 22), active: showQuotes) {
+            self.showQuotes.toggle()
+            self.onQuoteView?(self.showQuotes)
+            self.needsDisplay = true
+        }
+
+        if showQuotes {
+            drawQuotePanel(in: ctx, width: w, height: h, ink: ink, secondary: secondary, tertiary: tertiary, green: green)
+            return
         }
 
         if !notice.isEmpty {
             drawText(notice, at: CGPoint(x: 18, y: h - 90), font: .systemFont(ofSize: 11), color: secondary)
+        } else if !quotes.isEmpty {
+            let summary = quotes.prefix(3).map { "\($0.name) \(String(format: "%+.2f", $0.changePercent))%" }.joined(separator: "  ·  ")
+            drawWrapped(summary, in: CGRect(x: 12, y: h - 92, width: w - 24, height: 16),
+                        font: .systemFont(ofSize: 10.5), color: tertiary, centered: true)
+        } else if quoteWatcherEnabled {
+            drawWrapped("盯盘已开启 · 点「行情」查看快照", in: CGRect(x: 12, y: h - 92, width: w - 24, height: 16),
+                        font: .systemFont(ofSize: 10.5), color: tertiary, centered: true)
         }
 
         guard let entry else {
@@ -299,6 +332,32 @@ final class CardView: NSView {
 
         drawWrapped("点击卡片后拼写 · 退格删一个字母 · 回车清空 · Tab 看答案 · Esc 隐藏",
                     in: CGRect(x: 14, y: 12, width: w - 28, height: 32), font: .systemFont(ofSize: 10.5), color: tertiary, centered: true)
+    }
+
+    private func drawQuotePanel(in ctx: CGContext, width w: CGFloat, height h: CGFloat,
+                               ink: NSColor, secondary: NSColor, tertiary: NSColor, green: NSColor) {
+        if quotes.isEmpty {
+            drawWrapped(quoteWatcherEnabled ? "暂无行情（非交易时段或未安装 westock CLI）" : "未开启盯盘模式",
+                        in: CGRect(x: 18, y: 60, width: w - 36, height: 60),
+                        font: .systemFont(ofSize: 12), color: secondary, centered: true)
+            return
+        }
+        var y = h - 100
+        for q in quotes.prefix(4) {
+            drawText(q.name, at: CGPoint(x: 18, y: y), font: .systemFont(ofSize: 11, weight: .medium), color: ink)
+            let price = String(format: "%.3f", q.price)
+            let pw = textWidth(price, font: .monospacedSystemFont(ofSize: 11, weight: .regular))
+            drawText(price, at: CGPoint(x: w - 18 - pw - 66, y: y), font: .monospacedSystemFont(ofSize: 11, weight: .regular), color: secondary)
+            let change = String(format: "%+.2f%%", q.changePercent)
+            let cw = textWidth(change, font: .systemFont(ofSize: 11, weight: .semibold))
+            let up = q.changePercent >= 0
+            drawText(change, at: CGPoint(x: w - 18 - cw, y: y), font: .systemFont(ofSize: 11, weight: .semibold),
+                     color: up ? green : NSColor(calibratedRed: 0.75, green: 0.20, blue: 0.20, alpha: 1))
+            y -= 26
+        }
+        let time = quotes.first?.time ?? ""
+        drawWrapped("westock 数据 \(time) · 量比/延迟以交易所为准 · 不构成投资建议",
+                    in: CGRect(x: 14, y: 14, width: w - 28, height: 30), font: .systemFont(ofSize: 10), color: tertiary, centered: true)
     }
 
     private func textWidth(_ text: String, font: NSFont) -> CGFloat {

@@ -41,7 +41,7 @@ const DEFAULT_CONFIG = {
   petdexSlug: '', petdexDir: '',
   unreadWatcherEnabled: false, unreadApps: '企业微信,微信,WeChat,WeCom', unreadPollSeconds: 3,
   petdexAutoSwitch: true,
-  quoteWatcherEnabled: false, watchlist: 'sh600519,sz300750,sh000300', quotePollSeconds: 60,
+  quoteWatcherEnabled: false, watchlist: 'sh588000,sh512480,sz159949', quotePollSeconds: 60,
   alertPercent: 2.0, quoteTradingHoursOnly: true, westockPath: '',
 };
 
@@ -157,7 +157,7 @@ function list() { return mode === 'phrase' ? wordbook.phrases : wordbook.words; 
 function currentEntry() { const l = list(); if (!l.length) return null; return l[currentIndex % l.length]; }
 function resetTyping() { const e = currentEntry(); typing = { target: e ? e.word : '', typed: 0, revealed: false, completed: false }; }
 function refreshCard() { resetTyping(); if (!deck.order.length || deck.order.length !== list().length) { deck = { order: shuffle([...Array(list().length).keys()]), position: 0 }; currentIndex = 0; } sendCard(); }
-function sendCard() { if (cardWin && !cardWin.isDestroyed()) cardWin.webContents.send('waitpet:card', { entry: currentEntry(), language, mode, index: currentIndex, total: list().length, typing, notice: '' }); }
+function sendCard() { if (cardWin && !cardWin.isDestroyed()) cardWin.webContents.send('waitpet:card', { entry: currentEntry(), language, mode, index: currentIndex, total: list().length, typing, notice: '', quotes: lastQuotes, quoteWatcherEnabled: config.quoteWatcherEnabled }); }
 
 // ---------- windows ----------
 // A tray app keeps running after its windows die (GPU/renderer crash, closed helper).
@@ -330,6 +330,7 @@ function startPetdexScanner() {
 let lastQuotes = [];
 function quotesChanged(quotesList, state) {
   lastQuotes = quotesList;
+  if (cardVisible) sendCard();
   const strongest = quotesList.reduce((a, b) => Math.abs(b.changePercent) > Math.abs(a?.changePercent || 0) ? b : a, null);
   if (tray) {
     tray.setToolTip(quotesList.length

@@ -179,6 +179,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         cardView.onMode = { [weak self] m in self?.switchMode(m) }
         cardView.onRefresh = { [weak self] in self?.reloadWordbook() }
+        cardView.onQuoteView = { showing in
+            if showing { QuoteWatcher.shared.refresh() }
+        }
         cardPanel.contentView = cardView
     }
 
@@ -217,9 +220,11 @@ final class AppController: NSObject, NSApplicationDelegate {
                 Task { @MainActor in self?.quoteChanged(quotes, state: state) }
             }
             statusItem.button?.toolTip = "WaitPet — 盯盘模式已开启（westock 行情）"
+            cardView.setQuotes(lastQuotes, enabled: true)
         } else {
             QuoteWatcher.shared.stop()
             lastQuotes = []
+            cardView.setQuotes([], enabled: false)
             quoteMenu?.removeAllItems()
             quoteMenu?.addItem(withTitle: "开启盯盘模式后显示", action: nil, keyEquivalent: "")
             if !(statusItem.button?.toolTip ?? "").contains("未读") {
@@ -230,6 +235,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func quoteChanged(_ quotes: [Quote], state: String?) {
         lastQuotes = quotes
+        cardView.setQuotes(quotes, enabled: config.quoteWatcherEnabled)
         let strongest = quotes.max(by: { abs($0.changePercent) < abs($1.changePercent) })
         if let top = strongest, !quotes.isEmpty {
             let sign = top.changePercent >= 0 ? "+" : ""

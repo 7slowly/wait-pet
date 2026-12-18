@@ -26,7 +26,7 @@ struct PetConfig: Codable, Equatable {
     var unreadApps: String = "企业微信,微信,WeChat,WeCom"
     var unreadPollSeconds: Double = 3.0
     var quoteWatcherEnabled: Bool = false   // opt-in westock quote polling
-    var watchlist: String = "sh600519,sz300750,sh000300"
+    var watchlist: String = "sh588000,sh512480,sz159949"
     var quotePollSeconds: Double = 60
     var alertPercent: Double = 2.0
     var quoteTradingHoursOnly: Bool = true

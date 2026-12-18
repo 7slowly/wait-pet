@@ -19,3 +19,14 @@ button:hover{background:#eef1f5}
 .cursor{border-color:#5279D8}
 .hint{margin-top:6px;text-align:center;font-size:10.5px;line-height:1.5;color:#8f98a3}
 .empty{margin:18px 0;text-align:center;font-size:12px;color:#666}
+.quotes-summary{margin-top:6px;text-align:center;font-size:10.5px;color:#8f98a3;min-height:15px}
+.quotes{display:none;margin:8px 0 4px;font-size:11px}
+.quotes .row{display:flex;align-items:center;gap:6px;padding:5px 2px;border-bottom:1px solid #eceff3}
+.quotes .name{flex:1;color:#1e2329;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.quotes .price{color:#666;font-family:Consolas,Menlo,monospace}
+.quotes .chg{width:62px;text-align:right;font-weight:600}
+.quotes .up{color:#1f8a3d}.quotes .down{color:#c53a32}
+.quotes .disclaimer{margin-top:8px;text-align:center;font-size:10px;color:#8f98a3;line-height:1.5}
+.card.show-quotes .trans,.card.show-quotes .word,.card.show-quotes .hint,.card.show-quotes .empty{display:none !important}
+.card.show-quotes .quotes{display:block}
+.card.show-quotes .quotes-summary{display:none}
