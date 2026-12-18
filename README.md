@@ -1,6 +1,6 @@
 # WaitPet
 
-一个可自定义的 macOS 桌面宠物：平时安静地待在屏幕角落，点击它就会弹出拼写单词卡，等 Agent 回复的间隙背单词。
+一个可自定义的桌面宠物：平时安静地待在屏幕角落，点击它就会弹出拼写单词卡，等 Agent 回复的间隙背单词。提供 macOS 原生版（`Sources/WaitPet`）与 Electron 版（`desktop/`，面向 Windows 打包，也可在本机 macOS/Linux 运行）。
 
 > 这是独立的 Mac 应用，不复用 DSH 插件的浮层，也不要求本机运行 DeepSeek Harness；DSH 插件（dsh-plugins 仓库的 `wait-words`）与它是两个并列的实现，共用同一份词库 JSON 格式。
 
@@ -8,7 +8,7 @@
 
 - 技术栈：Swift 6 + AppKit（SwiftPM 可执行目标，无 Xcode、无第三方依赖），用一个脚本拼 `.app` 并 `codesign -s -` ad-hoc 签名。
 - 当前版本 0.1.0：内置小鲸鱼矢量宠物 + 菜单栏常驻 + 全局热键 `Ctrl+Option+V` + 点击宠物弹卡 + 拼写/口语/中英双语 + 词库热加载 + 设置窗口（缩放/透明度/主题色/图集/触发选项）。
-- 平台：macOS 13+ arm64（本机 macOS 26 / Apple Silicon 已验证构建与启动）。Windows/Linux 未实现；同一套概念可移植到 Tauri 2 或 .NET + WPF，见文末。
+- 平台：macOS 13+ arm64 原生版已验证构建与启动。Windows 版在 [desktop/](<desktop>) 用 Electron 实现，`electron-builder` 可产出 NSIS x64 安装包；本机已验证 Electron 应用能启动并创建词库，Windows 产物本身未在 Windows 实机运行过。
 
 ## 构建与运行
 
@@ -69,9 +69,21 @@ open .build/WaitPet.app         # 首次打开（ad-hoc 签名）
 - 两者共享 `data/words.json` / `data/phrases.json` 格式：本仓库 [Resources/words.json](<Resources/words.json>)、[Resources/phrases.json](<Resources/phrases.json>) 即拷贝自该插件。
 - 下一步若要「只在 DSH 回复时弹」：在 `AppController.idleTick()` 里按 `~/.dsh/sessions/**/*.jsonl.zstd` 的 mtime 判活跃，或保留现在的空闲/热键/点击触发。
 
-## 跨平台（Windows 等）
+## Windows / 跨平台版（desktop/）
 
-当前只做了 macOS。同样的交互可以用三种路线移植，共同点是词库与卡片逻辑（纯数据结构 + 状态机）可原样复用：
+[desktop/](<desktop>) 是同一产品的 Electron 构建：透明无边框宠物窗 + 无边框卡片窗 + 托盘图标 + `globalShortcut`（默认 `CommandOrControl+Alt+V`）+ 同样的单词/口语/中英双语与输入键位。
+
+```bash
+cd desktop
+npm install
+npm run start                    # 本机（macOS/Linux/Windows）直接跑 Electron
+npm run pack:win                 # 交叉产出 dist/WaitPet Setup 0.1.0.exe（NSIS x64）
+npm run pack:dir-win             # 只出 dist/win-unpacked 免安装目录
+```
+
+- Windows 配置文件在 `%APPDATA%\WaitPet\pet.json`，词库在 `%APPDATA%\WaitPet\words.json`（首次启动会把随包词库写进去）。
+- 与原生版差异：没有右键菜单与设置窗口（改 `pet.json` 后重启）；空闲触发用渲染层的活动事件计时；macOS 上会跳过全局热键注册（`Cmd+Option+V` 与系统冲突）。
+- 若想换成更轻的原生 Windows 实现，可选路线对比：
 
 | 路线 | 窗口/浮层 | 宠物与动画 | 热键 | 代价 |
 | --- | --- | --- | --- | --- |
@@ -79,7 +91,7 @@ open .build/WaitPet.app         # 首次打开（ad-hoc 签名）
 | .NET 8 + WPF/Avalonia | `AllowsTransparency` 无边框窗或 Win32 分层窗口 | WPF `Image` 帧动画 / Avalonia 跨平台 | `RegisterHotKey` | 原生性能好、Windows 体验最佳；两份 UI 需分别写，macOS 要 Swift 或 Avalonia 一份 |
 | Electron | frameless 透明窗口 + `setIgnoreMouseEvents` | DOM/Canvas 渲染 | `globalShortcut` | 最快复用 Web 经验；包体 ~100MB+、内存占用高 |
 
-Mac 原生版用最轻的 AppKit 验证产品形态；如果确定要 Windows，首选 **Tauri 2** 重写窗口层或 **.NET/Avalonia**。
+macOS 原生版用最轻的 AppKit 验证产品形态；Windows 端先用 Electron 落地以复用同一套 UI 逻辑，后续若要更小体积可迁到 **Tauri 2** 或 **.NET/Avalonia**。
 
 ## 文件
 
@@ -93,4 +105,5 @@ Sources/WaitPet/
   Wordbook.swift      词库解析、候选路径、热加载监听、首次运行写入
 Resources/            Info.plist、words.json、phrases.json
 scripts/build-app.sh  编译 release + 拼 .app + ad-hoc 签名
+desktop/              Electron 版：src/（main、preload、pet.*、card.*）、assets/、build/（图标）、electron-builder.yml
 ```

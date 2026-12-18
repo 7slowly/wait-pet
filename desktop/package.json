@@ -1,0 +1,17 @@
+{
+  "name": "waitpet-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WaitPet desktop pet (Windows/Linux/macOS Electron build)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack:win": "electron-builder --win --x64",
+    "pack:dir-win": "electron-builder --win --dir --x64",
+    "pack:mac": "electron-builder --mac --dir"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
+  }
+}

@@ -1,0 +1,30 @@
+appId: com.7slowly.waitpet
+productName: WaitPet
+copyright: Copyright © 2026 7slowly
+directories:
+  output: dist
+  buildResources: build
+files:
+  - src/**/*
+  - assets/**/*
+  - package.json
+extraResources:
+  - from: ../Resources/words.json
+    to: words.json
+  - from: ../Resources/phrases.json
+    to: phrases.json
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: WaitPet
+mac:
+  target: dir
+linux:
+  target: AppImage
