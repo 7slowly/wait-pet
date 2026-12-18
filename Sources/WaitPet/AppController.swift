@@ -24,6 +24,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var idleFired = false
     private var lastActivity = Date()
     private var typing = TypingState(target: "")
+    private var petdexPet: Petdex.Pet?
+    private var petState = "idle"
+    private var stateReset: Timer?
 
     // MARK: - Lifecycle
 
@@ -68,6 +71,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         let custom = NSMenuItem(title: "自定义…", action: #selector(openSettings), keyEquivalent: ",")
         custom.target = self; menu.addItem(custom)
+        let importSlug = NSMenuItem(title: "导入 Petdex 宠物…", action: #selector(importSlugPrompt), keyEquivalent: "i")
+        importSlug.target = self; menu.addItem(importSlug)
+        let importDir = NSMenuItem(title: "导入本地宠物目录…", action: #selector(importDirectory), keyEquivalent: "")
+        importDir.target = self; menu.addItem(importDir)
         let reload = NSMenuItem(title: "重新加载词库", action: #selector(reloadWordbook), keyEquivalent: "r")
         reload.target = self; menu.addItem(reload)
         menu.addItem(.separator())
@@ -142,8 +149,16 @@ final class AppController: NSObject, NSApplicationDelegate {
         petPanel.setFrame(NSRect(x: origin.x, y: origin.y, width: side, height: side), display: true)
         petPanel.alphaValue = CGFloat(config.opacity)
         petPanel.level = config.alwaysOnTop ? .floating : .normal
-        petRenderer.configure(atlasPath: config.atlasPath, accent: config.accent, frameWidth: config.frameWidth,
-                              frameHeight: config.frameHeight, frames: config.framesIdle)
+        if !config.petdexSlug.isEmpty, let pet = Petdex.load(slug: config.petdexSlug, extra: config.petdexDir) {
+            petdexPet = pet
+            petRenderer.configurePetdex(pet, accent: config.accent)
+        } else {
+            petdexPet = nil
+            petRenderer.configureLegacy(atlasPath: config.atlasPath, accent: config.accent,
+                                        frameWidth: config.frameWidth, frameHeight: config.frameHeight,
+                                        frames: config.framesIdle)
+        }
+        petRenderer.setState(petState, pet: petdexPet)
         if config.hotkeyEnabled { registerHotkey() } else { unregisterHotkey() }
         refreshCard()
     }
@@ -186,10 +201,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard cardVisible, currentEntry() != nil else { return }
         typing.type(ch)
         if typing.completed {
+            flashState("jumping")
             deck.advance(currentList().count)
             currentIndex = deck.currentIndex(currentList().count)
             refreshCard()
         } else {
+            if typing.typed == 0 { flashState("failed") }
             cardView.setTyping(typing)
         }
     }
@@ -226,6 +243,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         cardPanel.setFrameOrigin(NSPoint(x: x, y: y))
         cardVisible = true
+        setState("waiting")
         refreshCard()
         cardPanel.orderFrontRegardless()
         cardPanel.makeKey()
@@ -236,6 +254,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         cardVisible = false
         cardPanel.orderOut(nil)
         petPanel.orderFrontRegardless()
+        flashState("review")
     }
 
     fileprivate var isCardVisible: Bool { cardVisible }
@@ -248,11 +267,34 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func petPressed() {
         lastActivity = Date(); idleFired = false
+        setState("waving")
+    }
+
+    func petDragged(dx: CGFloat) {
+        setState(dx < 0 ? "running-left" : "running-right")
+    }
+
+    private func setState(_ state: String) {
+        petState = state
+        petRenderer.setState(state, pet: petdexPet)
+    }
+
+    /// Plays a state briefly, then returns to idle (or waiting while the card is open).
+    private func flashState(_ state: String) {
+        stateReset?.invalidate()
+        setState(state)
+        stateReset = Timer.scheduledTimer(withTimeInterval: 1.3, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.setState(self.cardVisible ? "waiting" : "idle")
+            }
+        }
     }
 
     func petReleased(didDrag: Bool) {
         if didDrag, config.snapToEdges { snapToNearestEdge() }
-        guard !didDrag, config.clickShowsCard else { return }
+        if didDrag { setState("idle"); return }
+        guard config.clickShowsCard else { return }
         if cardVisible { hideCard() } else { showCard() }
     }
 
@@ -273,6 +315,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         custom.target = self; menu.addItem(custom)
         let reload = NSMenuItem(title: "重新加载词库", action: #selector(reloadWordbook), keyEquivalent: "")
         reload.target = self; menu.addItem(reload)
+        let petdex = NSMenuItem(title: "导入 Petdex 宠物…", action: #selector(importSlugPrompt), keyEquivalent: "")
+        petdex.target = self; menu.addItem(petdex)
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 WaitPet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         NSMenu.popUpContextMenu(menu, with: event, for: petView)
@@ -286,6 +330,62 @@ final class AppController: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.show()
     }
 
+    // MARK: - Petdex import
+
+    @objc func importSlugPrompt() {
+        let alert = NSAlert()
+        alert.messageText = "导入 Petdex 宠物"
+        alert.informativeText = "输入 petdex.dev 上的 slug（例如 boba），会从公开 manifest 下载 pet.json 与 spritesheet 到本机。"
+        alert.addButton(withTitle: "导入")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = "boba"
+        field.stringValue = config.petdexSlug
+        alert.accessoryView = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let slug = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !slug.isEmpty else { return }
+        Task { @MainActor in
+            do {
+                let pet = try await Petdex.install(slug: slug)
+                ConfigStore.shared.update { $0.petdexSlug = pet.slug }
+                self.setState("waving")
+                self.notify(title: "已导入 Petdex 宠物", text: "\(pet.name) · \(pet.columns)×\(pet.rows) 图集")
+            } catch {
+                self.notify(title: "导入失败", text: error.localizedDescription)
+            }
+        }
+    }
+
+    @objc func importDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.message = "选择包含 pet.json 与 spritesheet.webp/png 的宠物目录"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let dir = panel.url else { return }
+        guard let pet = Petdex.resolve(dir: dir) else {
+            notify(title: "导入失败", text: "目录里找不到 pet.json 或可解码的 spritesheet")
+            return
+        }
+        ConfigStore.shared.update {
+            $0.petdexDir = dir.deletingLastPathComponent().path
+            $0.petdexSlug = dir.lastPathComponent
+        }
+        setState("waving")
+        notify(title: "已导入本地宠物", text: "\(pet.name) · \(pet.columns)×\(pet.rows) 图集")
+    }
+
+    private func notify(title: String, text: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+    }
+
     // MARK: - Timers and hotkey
 
     private func startTimers() {
@@ -293,7 +393,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 guard let self else { return }
                 self.frame &+= 1
-                self.petRenderer.setFrame(self.frame / 6)
+                self.petRenderer.setFrame(self.frame / 6)  // ~1s per frame; Petdex sheets are 700–1000ms
                 self.idleTick()
             }
         }
@@ -377,7 +477,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var hotkeyButton: NSButton?
 
     private lazy var settingsWindow: NSWindow = {
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 540),
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 640),
                            styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         win.title = "WaitPet 自定义"
         win.isReleasedWhenClosed = false
@@ -454,7 +554,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         stack.addArrangedSubview(pick)
         stack.addArrangedSubview(row("单帧尺寸（宽×高）与帧数", makeAtlasRow()))
 
-        let hint = NSTextField(wrappingLabelWithString: "词库：~/Library/Application Support/WaitPet/words.json（改完自动热加载，也可点菜单「重新加载词库」）。图集留空时使用内置小鲸鱼。")
+        let petdexLabel = NSTextField(labelWithString: "Petdex 宠物（petdex.dev）")
+        petdexLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        stack.addArrangedSubview(petdexLabel)
+        stack.addArrangedSubview(row("当前 slug（空=不用）", textField("petdexSlug")))
+        let importRow = NSStackView()
+        importRow.orientation = NSUserInterfaceLayoutOrientation.horizontal
+        importRow.spacing = 10
+        importRow.addArrangedSubview(NSButton(title: "从 Petdex 导入…", target: NSApp.delegate, action: #selector(AppController.importSlugPrompt)))
+        importRow.addArrangedSubview(NSButton(title: "导入本地目录…", target: NSApp.delegate, action: #selector(AppController.importDirectory)))
+        stack.addArrangedSubview(importRow)
+        stack.addArrangedSubview(row("本地宠物根目录（可选）", textField("petdexDir")))
+
+        let hint = NSTextField(wrappingLabelWithString: "词库：~/Library/Application Support/WaitPet/words.json（改完自动热加载）。Petdex 图集缓存在同目录 pets/<slug>/；素材版权归各自提交者，仅在本机导入使用，不随应用分发。图集留空且未设 slug 时使用内置小鲸鱼。")
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .secondaryLabelColor
         hint.widthAnchor.constraint(equalToConstant: 420).isActive = true
@@ -488,6 +600,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         fields["frameWidth"]?.stringValue = String(c.frameWidth)
         fields["frameHeight"]?.stringValue = String(c.frameHeight)
         fields["framesIdle"]?.stringValue = String(c.framesIdle)
+        fields["petdexSlug"]?.stringValue = c.petdexSlug
+        fields["petdexDir"]?.stringValue = c.petdexDir
         sliders["scale"]?.doubleValue = c.scale
         sliders["opacity"]?.doubleValue = c.opacity
         checks["alwaysOnTop"]?.state = c.alwaysOnTop ? .on : .off
@@ -509,6 +623,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             case "frameWidth": c.frameWidth = Int(value) ?? c.frameWidth
             case "frameHeight": c.frameHeight = Int(value) ?? c.frameHeight
             case "framesIdle": c.framesIdle = Int(value) ?? c.framesIdle
+            case "petdexSlug": c.petdexSlug = value
+            case "petdexDir": c.petdexDir = value
             default: break
             }
         }

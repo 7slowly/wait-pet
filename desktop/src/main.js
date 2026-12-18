@@ -1,8 +1,9 @@
 // WaitPet desktop pet — Electron main process (Windows/Linux/macOS).
 // Mirrors the native macOS app in ../Sources/WaitPet.
-const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, screen, nativeImage, clipboard } = require('electron');
+const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, screen, nativeImage, dialog, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const petdex = require('./petdex.js');
 
 const SUPPORT_DIR = app.getPath('userData');
 const CONFIG_PATH = path.join(SUPPORT_DIR, 'pet.json');
@@ -13,6 +14,7 @@ const DEFAULT_CONFIG = {
   alwaysOnTop: true, snapToEdges: true, draggable: true, clickShowsCard: true,
   idleTriggerSeconds: 0, hotkeyEnabled: true, hotkey: 'CommandOrControl+Alt+V',
   atlasPath: '', frameWidth: 192, frameHeight: 208, framesIdle: 6,
+  petdexSlug: '', petdexDir: '',
 };
 
 let config = { ...DEFAULT_CONFIG };
@@ -32,6 +34,10 @@ let idleTimer = null;
 let lastActivity = Date.now();
 let idleFired = false;
 let dragging = null;
+let petdexPet = null;
+let petState = 'idle';
+let stateReset = null;
+let importWin = null;
 
 // ---------- config ----------
 function ensureDirs() { fs.mkdirSync(SUPPORT_DIR, { recursive: true }); }
@@ -160,11 +166,12 @@ function showCard() {
   y = Math.min(Math.max(y, area.y + 8), area.y + area.height - ch - 8);
   cardWin.setBounds({ x, y, width: cw, height: ch });
   cardVisible = true;
+  setState('waiting');
   refreshCard();
   cardWin.show();
   cardWin.focus();
 }
-function hideCard() { cardVisible = false; if (cardWin && !cardWin.isDestroyed()) cardWin.hide(); if (petWin && !petWin.isDestroyed()) petWin.showInactive(); }
+function hideCard() { cardVisible = false; if (cardWin && !cardWin.isDestroyed()) cardWin.hide(); if (petWin && !petWin.isDestroyed()) petWin.showInactive(); flashState('review'); }
 function toggleCard() { if (cardVisible) hideCard(); else showCard(); }
 
 function applyConfig() {
@@ -176,6 +183,52 @@ function applyConfig() {
     petWin.webContents.send('waitpet:config', config);
   }
   registerHotkey();
+  applyPet();
+}
+
+// ---------- Petdex pet & nine animation states ----------
+function applyPet() {
+  petdexPet = config.petdexSlug ? petdex.loadPet(config.petdexSlug, SUPPORT_DIR, config.petdexDir) : null;
+  broadcastPet();
+}
+function broadcastPet() {
+  const payload = petdexPet ? {
+    sheetPath: petdexPet.sheetPath, columns: petdexPet.columns, rows: petdexPet.rows,
+    frameWidth: petdexPet.frameWidth, frameHeight: petdexPet.frameHeight,
+    frames: petdexPet.frames, row: petdex.stateRow(petState, petdexPet),
+    frameCount: petdex.frameCount(petState, petdexPet), legacyStrip: false,
+  } : { legacyStrip: true, atlasPath: config.atlasPath, frameWidth: config.frameWidth,
+        frameHeight: config.frameHeight, frames: config.framesIdle };
+  if (petWin && !petWin.isDestroyed()) petWin.webContents.send('waitpet:pet', payload);
+}
+function setState(next) {
+  petState = next;
+  broadcastPet();
+}
+function flashState(next) {
+  clearTimeout(stateReset);
+  setState(next);
+  stateReset = setTimeout(() => setState(cardVisible ? 'waiting' : 'idle'), 1300);
+}
+function createImportWindow() {
+  if (importWin && !importWin.isDestroyed()) { importWin.focus(); return; }
+  importWin = new BrowserWindow({
+    width: 420, height: 420, resizable: false, title: '导入 Petdex 宠物',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  importWin.loadFile(path.join(__dirname, 'import.html'));
+  importWin.on('closed', () => { importWin = null; });
+}
+function importStatus(text) { if (importWin && !importWin.isDestroyed()) importWin.webContents.send('waitpet:import-status', { text }); }
+async function doInstallSlug(slug) {
+  try {
+    importStatus('正在从 petdex.dev 下载…');
+    const pet = await petdex.installSlug(slug, SUPPORT_DIR);
+    saveConfig({ petdexSlug: pet.slug });
+    applyPet();
+    setState('waving');
+    importStatus(`已导入 ${pet.name}（${pet.columns}×${pet.rows} 图集），已设为当前宠物`);
+  } catch (e) { importStatus('导入失败：' + e.message); }
 }
 function registerHotkey() {
   globalShortcut.unregisterAll();
@@ -202,7 +255,8 @@ function buildTray() {
     { label: '口语模式', type: 'radio', checked: mode === 'phrase', click: () => switchMode('phrase') },
     { type: 'separator' },
     { label: '重新加载词库', click: reloadWordbook },
-    { label: '打开配置目录', click: () => require('electron').shell.openPath(SUPPORT_DIR) },
+    { label: '导入 Petdex 宠物…', click: createImportWindow },
+    { label: '打开配置目录', click: () => shell.openPath(SUPPORT_DIR) },
     { label: '退出 WaitPet', click: () => { app.isQuitting = true; app.quit(); } },
   ]));
   tray.on('click', toggleCard);
@@ -213,7 +267,7 @@ function switchMode(next) { if (next === mode) return; mode = next; refreshCard(
 function registerIpc() {
   ipcMain.on('waitpet:action', (_event, action) => {
     switch (action && action.type) {
-      case 'toggle-card': toggleCard(); break;
+      case 'toggle-card': toggleCard(); setState(cardVisible ? 'waiting' : 'idle'); break;
       case 'hide-card': hideCard(); break;
       case 'show-card': showCard(); break;
       case 'type': typeChar(action.char); break;
@@ -223,12 +277,32 @@ function registerIpc() {
       case 'language': language = language === 'zh' ? 'both' : language === 'both' ? 'en' : 'zh'; sendCard(); break;
       case 'mode': switchMode(action.mode); break;
       case 'refresh': reloadWordbook(); break;
-      case 'open-config': require('electron').shell.openPath(SUPPORT_DIR); break;
+      case 'open-config': shell.openPath(SUPPORT_DIR); break;
+      case 'petdex-install': doInstallSlug(action.slug); break;
+      case 'petdex-select': saveConfig({ petdexSlug: action.slug }); applyPet(); setState('waving'); broadcastConfig(); break;
+      case 'petdex-list': {
+        const slugs = petdex.installedSlugs(SUPPORT_DIR, config.petdexDir);
+        if (importWin && !importWin.isDestroyed()) importWin.webContents.send('waitpet:petdex-list', { slugs });
+        break;
+      }
+      case 'petdex-choose-local': {
+        dialog.showOpenDialog({ properties: ['openDirectory'], title: '选择宠物目录' }).then(({ canceled, filePaths }) => {
+          if (canceled || !filePaths.length) return;
+          try {
+            const found = petdex.installLocal(filePaths[0], SUPPORT_DIR);
+            saveConfig({ petdexDir: found.dir, petdexSlug: found.slug });
+            applyPet(); setState('waving');
+            importStatus(`已导入本地宠物 ${found.pet.name}（${found.pet.columns}×${found.pet.rows} 图集）`);
+          } catch (e) { importStatus('导入失败：' + e.message); }
+        });
+        break;
+      }
+      case 'close-import': if (importWin && !importWin.isDestroyed()) importWin.close(); break;
       case 'activity': lastActivity = Date.now(); idleFired = false; break;
       case 'drag-start': dragging = action.pointer; break;
-      case 'drag-move': if (dragging && petWin) { const b = petWin.getBounds(); petWin.setBounds({ x: Math.round(b.x + action.dx), y: Math.round(b.y + action.dy), width: b.width, height: b.height }); dragging = action.pointer; } break;
+      case 'drag-move': if (dragging && petWin) { const b = petWin.getBounds(); petWin.setBounds({ x: Math.round(b.x + action.dx), y: Math.round(b.y + action.dy), width: b.width, height: b.height }); setState(action.dx < 0 ? 'running-left' : 'running-right'); dragging = action.pointer; } break;
       case 'drag-end': if (dragging && config.snapToEdges && petWin) { const b = petWin.getBounds(); const area = screen.getDisplayMatching(petWin.getBounds()).workArea; const leftX = area.x + 12, rightX = area.x + area.width - b.width - 12; const x = Math.abs(b.x - leftX) < Math.abs(b.x - rightX) ? leftX : rightX; petWin.setBounds({ x, y: Math.min(Math.max(b.y, area.y + 12), area.y + area.height - b.height - 12), width: b.width, height: b.height }); } dragging = null; break;
-      case 'get-config': broadcastConfig(); sendCard(); break;
+      case 'get-config': broadcastConfig(); broadcastPet(); sendCard(); break;
       default: break;
     }
   });
@@ -241,7 +315,9 @@ function typeChar(ch) {
   const target = typing.target;
   const pos = nextExpected(target, typing.typed);
   if (pos >= target.length) return;
-  if (String(ch).toLowerCase() === target[pos].toLowerCase()) {
+  const correct = String(ch).toLowerCase() === target[pos].toLowerCase();
+  if (!correct) flashState('failed');
+  if (correct) {
     let next = pos + 1;
     while (next < target.length && target[next] === ' ') next += 1;
     typing.typed = next;
@@ -252,6 +328,7 @@ function typeChar(ch) {
       if (deck.position === 0) deck.order = shuffle([...Array(count).keys()]);
       currentIndex = deck.order[deck.position % Math.max(1, count)] || 0;
       resetTyping();
+      flashState('jumping');
     }
   } else { typing.typed = 0; }
   sendCard();
@@ -271,7 +348,12 @@ app.whenReady().then(() => {
   buildTray();
   registerIpc();
   applyConfig();
-  frameTimer = setInterval(() => { frameIndex = (frameIndex + 1) % Math.max(1, config.framesIdle); if (petWin && !petWin.isDestroyed()) petWin.webContents.send('waitpet:frame', frameIndex); }, 160);
+  frameTimer = setInterval(() => {
+    frameIndex += 1;
+    const count = petdexPet ? petdex.frameCount(petState, petdexPet) : config.framesIdle;
+    const frame = petdexPet ? Math.floor(frameIndex / 6) % Math.max(1, count) : frameIndex % Math.max(1, count);
+    if (petWin && !petWin.isDestroyed()) petWin.webContents.send('waitpet:frame', frame);
+  }, 160);
   idleTimer = setInterval(idleTick, 1000);
 });
 

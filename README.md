@@ -7,7 +7,8 @@
 ## 状态
 
 - 技术栈：Swift 6 + AppKit（SwiftPM 可执行目标，无 Xcode、无第三方依赖），用一个脚本拼 `.app` 并 `codesign -s -` ad-hoc 签名。
-- 当前版本 0.1.0：内置小鲸鱼矢量宠物 + 菜单栏常驻 + 全局热键 `Ctrl+Option+V` + 点击宠物弹卡 + 拼写/口语/中英双语 + 词库热加载 + 设置窗口（缩放/透明度/主题色/图集/触发选项）。
+- 当前版本 0.1.x：内置小鲸鱼矢量宠物 + 菜单栏/托盘常驻 + 全局热键 + 点击宠物弹卡 + 拼写/口语/中英双语 + 词库热加载 + 设置窗口（缩放/透明度/主题色/图集/触发选项）+
+  **Petdex（petdex.dev）宠物导入**：本地目录 / 在线 slug / zip 包格式，二维 8×9 或 8×11 图集 + 九状态动画。
 - 平台：macOS 13+ arm64 原生版已验证构建与启动。Windows 版在 [desktop/](<desktop>) 用 Electron 实现，`electron-builder` 可产出 NSIS x64 安装包；本机已验证 Electron 应用能启动并创建词库，Windows 产物本身未在 Windows 实机运行过。
 
 ## 构建与运行
@@ -26,7 +27,8 @@ open .build/WaitPet.app         # 首次打开（ad-hoc 签名）
 | 点击宠物 | 弹出 / 收起单词卡；拖动可移动（松手后吸附屏幕左右边缘） |
 | 右键宠物 | 开始拼写 / 自定义… / 重新加载词库 / 退出 |
 | 菜单栏 🐳 | 显示或隐藏单词卡、切换模式、打开自定义、重载词库、退出 |
-| `Ctrl+Option+V` | 全局热键呼出或隐藏单词卡（Carbon 注册，无需辅助功能授权） |
+| `Ctrl+Option+V` | 全局热键呼出或隐藏单词卡（macOS 原生版 Carbon 注册，无需辅助功能授权；Electron 版用 `globalShortcut`） |
+| 导入宠物 | macOS：菜单栏 / 右键 / 设置窗口的「导入 Petdex 宠物…」；Windows：托盘「导入 Petdex 宠物…」 |
 | 卡片 `↻` / `中·双语·EN` / `单词·口语` / `×` | 强制重载词库 / 循环切换释义语言 / 切换词库模式 / 隐藏 |
 | 拼写输入 | `Backspace`/`Delete` 退一个字母，`Enter` 清空，`Tab` 看答案，`Esc` 隐藏；口语模式自动跳过空格 |
 
@@ -45,7 +47,9 @@ open .build/WaitPet.app         # 首次打开（ad-hoc 签名）
 | `clickShowsCard` | `true` | 点击是否弹卡 |
 | `idleTriggerSeconds` | `0` | 键鼠空闲 N 秒自动弹卡（0 关闭；用 `CGEventSource` 计时，无需授权） |
 | `hotkeyEnabled` | `true` | 是否启用全局热键 |
-| `atlasPath` | `""` | 可选 PNG 帧条路径；留空用内置小鲸鱼 |
+| `atlasPath` | `""` | 可选 PNG 单行帧条路径（旧版自定义方式）；留空用内置小鲸鱼 |
+| `petdexSlug` | `""` | 当前 Petdex 宠物 slug，非空时优先于 `atlasPath` |
+| `petdexDir` | `""` | 额外的本地宠物根目录 |
 | `frameWidth` / `frameHeight` / `framesIdle` | `192` / `208` / `6` | 帧条单帧尺寸与横向帧数 |
 
 设置窗口（菜单栏 🐳 → 自定义…，或右键宠物）提供上述所有字段的表单：文本框、滑条、复选框和 PNG 选择器。
@@ -63,6 +67,45 @@ open .build/WaitPet.app         # 首次打开（ad-hoc 签名）
 
 运行时还会兼容裸数组（会被当成 words）以及 qwerty-learner 的 `{name, trans:[...]}` 形状。文件改动由 `DispatchSource` 监听、0.4 秒防抖后热加载；也可点菜单「重新加载词库」或卡片 `↻`。
 
+## 导入 Petdex / Codex 宠物
+
+[petdex.dev](https://petdex.dev) 是编程 agent 的公开动画宠物图库。它的宠物包格式与本项目（以及 `capguy-pet-run` 的图集规格）一致：
+
+```text
+<slug>/
+├── pet.json             id / displayName / description / spriteVersionNumber / spritesheetPath
+└── spritesheet.webp     （或 .png）8×9 = 1536×1872，v2 8×11 = 1536×2288；每帧 192×208
+```
+
+九个状态行顺序：`idle`(0) / `running-right`(1) / `running-left`(2) / `waving`(3) / `jumping`(4) / `failed`(5) / `waiting`(6) / `running`(7) / `review`(8)；v2 多出的两行留给消费方。
+
+### 三种导入方式
+
+| 方式 | 入口 | 落到哪里 |
+| --- | --- | --- |
+| 在线 slug | 「导入 Petdex 宠物…」输入 `boba` | 读 [公开 manifest](https://petdex.dev/api/manifest)（缓存到本地），下载 `spritesheetUrl` + `petJsonUrl` 到 `~/Library/Application Support/WaitPet/pets/<slug>/`（Windows：`%APPDATA%\WaitPet\pets\`） |
+| 本地目录 | 「导入本地目录…」选含 `pet.json` + `spritesheet` 的文件夹 | 把该目录的父目录写进 `petdexDir`，slug 写进 `petdexSlug` |
+| 已安装宠物 | `~/.codex/pets/`（`npx petdex install <slug>` 的产物）、`~/.petdex/pets/`、应用自己的 `pets/` 目录自动被扫描 | macOS 设置窗口 / 托盘菜单切换；Electron 导入窗口有「切换已安装的宠物」下拉框 |
+
+也可用 [安装脚本](https://petdex.dev/install/boba) 或 `npx petdex install <slug>` 自己放好目录，再在应用里选。
+
+### 九状态如何联动
+
+| 状态行 | 触发 |
+| --- | --- |
+| `idle` | 待机（默认） |
+| `waiting` | 卡片弹出、正在等待你拼写 |
+| `waving` | 点击宠物、热键呼出、导入成功 |
+| `jumping` | 拼对一个词 |
+| `failed` | 拼错 / 导入失败 |
+| `review` | 收起卡片（短暂，之后回 `idle`） |
+| `running-left` / `running-right` | 左右拖动宠物 |
+
+帧率固定约 1 秒/帧，帧数按图集列数（8）与 [Codex pet 规格](https://github.com/crafter-station/petdex#pet-package-format) 的每状态帧数取较小值；v2 的 8×11 图集会多出两行备用。
+
+### 版权与分发
+
+Petdex 明确说明[宠物素材归各自提交者所有、是用户投稿的同人图](https://github.com/crafter-station/petdex#pet-ip-and-takedowns)。所以本仓库与安装包**不附带任何第三方图集**，导入只下载到你本机、仅在本机使用；manifest 缓存在应用数据目录。要分发请自行确认对应宠物的许可或权利人授权。
 ## 与 DSH 的关系
 
 - 本应用完全独立；DSH 插件 `wait-words`（同账号的 `dsh-plugins` 仓库）是另一形态：装在 DSH 里、由 `useSessions` 判定会话运行态、渲染在 `shell.overlay`。
@@ -82,7 +125,8 @@ npm run pack:dir-win             # 只出 dist/win-unpacked 免安装目录
 ```
 
 - Windows 配置文件在 `%APPDATA%\WaitPet\pet.json`，词库在 `%APPDATA%\WaitPet\words.json`（首次启动会把随包词库写进去）。
-- 与原生版差异：没有右键菜单与设置窗口（改 `pet.json` 后重启）；空闲触发用渲染层的活动事件计时；macOS 上会跳过全局热键注册（`Cmd+Option+V` 与系统冲突）。
+- 与原生版差异：没有宠物右键菜单（改 `pet.json` 后重启，或用托盘「导入 Petdex 宠物…」窗口）；空闲触发用渲染层的活动事件计时；macOS 上会跳过全局热键注册（`Cmd+Option+V` 与系统冲突）。
+- Petdex 导入同样支持：托盘菜单打开导入窗口（在线 slug、选择本地目录、切换已安装宠物），`src/petdex.js` 负责 manifest / 图集尺寸解析 / 九状态，`src/pet.js` 用 CSS `background-position` 切二维图集。
 - 若想换成更轻的原生 Windows 实现，可选路线对比：
 
 | 路线 | 窗口/浮层 | 宠物与动画 | 热键 | 代价 |
@@ -103,7 +147,8 @@ Sources/WaitPet/
   PetConfig.swift     pet.json 配置、ConfigStore、十六进制颜色
   CardModel.swift     Entry / Wordbook / Mode / GlossLanguage / WordDeck / TypingState
   Wordbook.swift      词库解析、候选路径、热加载监听、首次运行写入
+  Petdex.swift        Petdex manifest / 本地目录 / pet.json 解析、在线安装、九状态网格
 Resources/            Info.plist、words.json、phrases.json
 scripts/build-app.sh  编译 release + 拼 .app + ad-hoc 签名
-desktop/              Electron 版：src/（main、preload、pet.*、card.*）、assets/、build/（图标）、electron-builder.yml
+desktop/              Electron 版：src/（main、preload、petdex、pet.*、card.*、import.*）、assets/、build/（图标）、electron-builder.yml
 ```

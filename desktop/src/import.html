@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'"><link rel="stylesheet" href="import.css"></head>
+<body>
+  <h2>导入 Petdex 宠物</h2>
+  <p>petdex.dev 的宠物包 = pet.json + spritesheet.webp/png（8×9 或 v2 8×11 网格，每帧 192×208）。导入只下载到你本机，不随本应用分发；素材版权归各自提交者。</p>
+  <label for="slug">从 Petdex 在线导入（slug）</label>
+  <input id="slug" placeholder="例如 boba" />
+  <div class="row"><button id="go" class="primary">下载并启用</button><button id="local">选择本地目录…</button></div>
+  <label for="select">切换已安装的宠物</label>
+  <select id="select"><option value="">— 已安装 —</option></select>
+  <div id="status"></div>
+  <div class="row"><button id="close">关闭</button></div>
+  <div class="small">本地目录也可放在 ~/.codex/pets/、~/.petdex/pets/ 或 %APPDATA%\WaitPet\pets\。</div>
+</body><script src="import.js"></script></html>

@@ -29,7 +29,7 @@ final class PetView: NSView {
               let window = window else { return }
         let now = event.locationInWindow
         let dx = now.x - origin.x, dy = now.y - origin.y
-        if abs(dx) > 2 || abs(dy) > 2 { didDrag = true }
+        if abs(dx) > 2 || abs(dy) > 2 { didDrag = true; controller.petDragged(dx: dx) }
         window.setFrameOrigin(NSPoint(x: window.frame.origin.x + dx, y: window.frame.origin.y + dy))
     }
 
@@ -46,25 +46,57 @@ final class PetView: NSView {
     override var acceptsFirstResponder: Bool { false }
 }
 
-/// Draws either the vector pet or a sprite-sheet frame.
+/// Draws either the vector pet, a legacy single-row strip, or a Petdex 8xN atlas.
 final class PetRenderer: NSView {
     private(set) var image: NSImage?
     private var frameIndex = 0
     private var frameCount = 1
+    private var stateRow = 0
+    private var columns = 1
+    private var rows = 1
+    private var cellWidth: CGFloat = 192
+    private var cellHeight: CGFloat = 208
+    private var legacyStrip = true
     private var accent = NSColor.systemBlue
 
+    override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { false }
 
-    func configure(atlasPath: String, accent: NSColor, frameWidth: Int, frameHeight: Int, frames: Int) {
-        self.frameIndex = 0
-        self.frameCount = max(1, frames)
+    func configureLegacy(atlasPath: String, accent: NSColor, frameWidth: Int, frameHeight: Int, frames: Int) {
+        frameIndex = 0
+        frameCount = max(1, frames)
+        stateRow = 0
+        columns = max(1, frames)
+        rows = 1
+        cellWidth = CGFloat(frameWidth)
+        cellHeight = CGFloat(frameHeight)
+        legacyStrip = true
         self.accent = accent
-        if !atlasPath.isEmpty, let img = NSImage(contentsOfFile: atlasPath), img.isValid {
-            image = img
-        } else {
-            image = nil
-        }
+        image = (!atlasPath.isEmpty && NSImage(contentsOfFile: atlasPath)?.isValid == true)
+            ? NSImage(contentsOfFile: atlasPath) : nil
+        needsDisplay = true
+    }
+
+    func configurePetdex(_ pet: Petdex.Pet, accent: NSColor) {
+        frameIndex = 0
+        frameCount = max(1, pet.frames.first ?? pet.columns)
+        stateRow = 0
+        columns = max(1, pet.columns)
+        rows = max(1, pet.rows)
+        cellWidth = CGFloat(pet.frameWidth)
+        cellHeight = CGFloat(pet.frameHeight)
+        legacyStrip = false
+        self.accent = accent
+        image = NSImage(contentsOfFile: pet.sheetPath)
+        needsDisplay = true
+    }
+
+    func setState(_ state: String, pet: Petdex.Pet?) {
+        guard let pet else { return }
+        stateRow = Petdex.row(for: state, pet: pet)
+        frameCount = max(1, Petdex.frames(for: state, pet: pet))
+        frameIndex = 0
         needsDisplay = true
     }
 
@@ -74,14 +106,22 @@ final class PetRenderer: NSView {
         needsDisplay = true
     }
 
+    var currentFrameCount: Int { frameCount }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
         if let image {
-            let cols = max(1, frameCount)
-            let cellW = image.size.width / CGFloat(cols)
-            let src = NSRect(x: CGFloat(frameIndex) * cellW, y: 0, width: cellW, height: image.size.height)
-            image.draw(in: bounds, from: src, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            let src: NSRect
+            if legacyStrip {
+                let cellW = image.size.width / CGFloat(columns)
+                src = NSRect(x: CGFloat(frameIndex) * cellW, y: 0, width: cellW, height: image.size.height)
+            } else {
+                src = NSRect(x: CGFloat(frameIndex) * cellWidth,
+                             y: CGFloat(stateRow) * cellHeight,
+                             width: cellWidth, height: cellHeight)
+            }
+            image.draw(in: bounds, from: src, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
             drawMascot(in: ctx, in: bounds)
         }

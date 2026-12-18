@@ -15,10 +15,12 @@ struct PetConfig: Codable, Equatable {
     var hotkeyEnabled: Bool = true
     var hotkeyKeyCode: UInt32 = 7              // Carbon kVK_ANSI_V
     var hotkeyModifiers: UInt32 = 5120         // controlKey (4096) | optionKey (1024)
-    var atlasPath: String = ""                 // optional PNG sprite sheet
+    var atlasPath: String = ""                 // legacy single-row PNG strip
     var frameWidth: Int = 192
     var frameHeight: Int = 208
     var framesIdle: Int = 6
+    var petdexSlug: String = ""                // active Petdex pet (empty = built-in/legacy)
+    var petdexDir: String = ""                // extra local pet directory
 
     static let storeURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
