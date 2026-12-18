@@ -31,6 +31,7 @@ struct PetConfig: Codable, Equatable {
     var alertPercent: Double = 2.0
     var quoteTradingHoursOnly: Bool = true
     var westockPath: String = ""
+    var selectedQuote: String = ""             // code shown by the pet badge / menu bar
 
     static let storeURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

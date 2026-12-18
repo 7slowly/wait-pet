@@ -31,6 +31,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var knownPetdexSlugs: Set<String> = []
     private var quoteMenu: NSMenu?
     private var lastQuotes: [Quote] = []
+    private var quoteBadge: NSPanel?
+    private var badgeField: NSTextField?
 
     /// Above full-screen app windows; NSFloatingWindowLevel (3) is hidden in full-screen Spaces.
     private let overlayLevel = NSWindow.Level.popUpMenu
@@ -182,6 +184,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         cardView.onQuoteView = { showing in
             if showing { QuoteWatcher.shared.refresh() }
         }
+        cardView.onSelectQuote = { code in
+            ConfigStore.shared.update { $0.selectedQuote = ($0.selectedQuote == code) ? "" : code }
+        }
+        cardView.selectedQuote = config.selectedQuote
         cardPanel.contentView = cardView
     }
 
@@ -207,6 +213,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         if config.hotkeyEnabled { registerHotkey() } else { unregisterHotkey() }
         configureUnreadWatcher()
         configureQuoteWatcher()
+        cardView.selectedQuote = config.selectedQuote
+        updateQuoteBadge()
         refreshCard()
     }
 
@@ -236,12 +244,17 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func quoteChanged(_ quotes: [Quote], state: String?) {
         lastQuotes = quotes
         cardView.setQuotes(quotes, enabled: config.quoteWatcherEnabled)
+        cardView.selectedQuote = config.selectedQuote
         let strongest = quotes.max(by: { abs($0.changePercent) < abs($1.changePercent) })
-        if let top = strongest, !quotes.isEmpty {
+        let focused = config.selectedQuote.isEmpty ? nil : quotes.first(where: { $0.code == config.selectedQuote })
+        let display = focused ?? strongest
+        if let top = display, !quotes.isEmpty {
             let sign = top.changePercent >= 0 ? "+" : ""
             statusItem.button?.title = "🐳 \(sign)\(String(format: "%.2f", top.changePercent))%"
-            statusItem.button?.toolTip = quotes.map { "\($0.name) \(String(format: "%.2f", $0.price))  \(String(format: "%+.2f", $0.changePercent))%" }.joined(separator: "  ·  ")
+            let lines = quotes.map { "\($0.name) \(String(format: "%.2f", $0.price))  \(String(format: "%+.2f", $0.changePercent))%" }.joined(separator: "  ·  ")
+            statusItem.button?.toolTip = focused == nil ? lines : "当前展示：\(top.name)\n" + lines
         }
+        updateQuoteBadge()
         quoteMenu?.removeAllItems()
         if quotes.isEmpty {
             quoteMenu?.addItem(withTitle: "暂无行情（非交易时段或未安装 westock CLI）", action: nil, keyEquivalent: "")
@@ -258,6 +271,48 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func ensureQuoteBadge() -> NSPanel {
+        if let panel = quoteBadge { return panel }
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 230, height: 32),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = overlayLevel
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.ignoresMouseEvents = true
+        let field = NSTextField(labelWithString: "")
+        field.frame = NSRect(x: 6, y: 5, width: 218, height: 22)
+        field.alignment = .center
+        field.font = .systemFont(ofSize: 11, weight: .semibold)
+        field.textColor = .white
+        field.wantsLayer = true
+        field.layer?.cornerRadius = 9
+        field.layer?.backgroundColor = NSColor(calibratedRed: 0.12, green: 0.24, blue: 0.48, alpha: 0.9).cgColor
+        panel.contentView?.addSubview(field)
+        badgeField = field
+        quoteBadge = panel
+        return panel
+    }
+
+    /// Small label above the pet showing the code picked in the 行情 panel.
+    private func updateQuoteBadge() {
+        let code = config.selectedQuote
+        guard config.quoteWatcherEnabled, !code.isEmpty,
+              let quote = lastQuotes.first(where: { $0.code == code }),
+              let pet = petPanel else { quoteBadge?.orderOut(nil); return }
+        let panel = ensureQuoteBadge()
+        badgeField?.stringValue = "\(quote.name)  \(String(format: "%.3f", quote.price))  \(String(format: "%+.2f%%", quote.changePercent))"
+        let f = pet.frame
+        var x = f.midX - panel.frame.width / 2
+        var y = f.maxY + 8
+        if let screen = NSScreen.main?.visibleFrame {
+            x = min(max(x, screen.minX + 8), screen.maxX - panel.frame.width - 8)
+            y = min(y, screen.maxY - panel.frame.height - 8)
+        }
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        panel.orderFrontRegardless()
+    }
     @objc private func toggleQuoteWatcher(_ sender: NSMenuItem) {
         ConfigStore.shared.update { $0.quoteWatcherEnabled.toggle() }
         sender.state = config.quoteWatcherEnabled ? .on : .off
@@ -424,6 +479,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func petDragged(dx: CGFloat) {
         setState(dx < 0 ? "running-left" : "running-right")
+        updateQuoteBadge()
     }
 
     private func setState(_ state: String) {
@@ -444,6 +500,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     func petReleased(didDrag: Bool) {
+        if didDrag { updateQuoteBadge() }
         if didDrag, config.snapToEdges { snapToNearestEdge() }
         if didDrag { setState("idle"); return }
         guard config.clickShowsCard else { return }

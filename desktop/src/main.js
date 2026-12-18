@@ -41,7 +41,7 @@ const DEFAULT_CONFIG = {
   petdexSlug: '', petdexDir: '',
   unreadWatcherEnabled: false, unreadApps: '企业微信,微信,WeChat,WeCom', unreadPollSeconds: 3,
   petdexAutoSwitch: true,
-  quoteWatcherEnabled: false, watchlist: 'sh588000,sh512480,sz159949', quotePollSeconds: 60,
+  quoteWatcherEnabled: false, watchlist: 'sh588000,sh512480,sz159949', quotePollSeconds: 60, selectedQuote: '',
   alertPercent: 2.0, quoteTradingHoursOnly: true, westockPath: '',
 };
 
@@ -66,6 +66,7 @@ let petdexPet = null;
 let petState = 'idle';
 let stateReset = null;
 let importWin = null;
+let badgeWin = null;
 
 // ---------- config ----------
 function ensureDirs() { fs.mkdirSync(SUPPORT_DIR, { recursive: true }); }
@@ -157,7 +158,7 @@ function list() { return mode === 'phrase' ? wordbook.phrases : wordbook.words; 
 function currentEntry() { const l = list(); if (!l.length) return null; return l[currentIndex % l.length]; }
 function resetTyping() { const e = currentEntry(); typing = { target: e ? e.word : '', typed: 0, revealed: false, completed: false }; }
 function refreshCard() { resetTyping(); if (!deck.order.length || deck.order.length !== list().length) { deck = { order: shuffle([...Array(list().length).keys()]), position: 0 }; currentIndex = 0; } sendCard(); }
-function sendCard() { if (cardWin && !cardWin.isDestroyed()) cardWin.webContents.send('waitpet:card', { entry: currentEntry(), language, mode, index: currentIndex, total: list().length, typing, notice: '', quotes: lastQuotes, quoteWatcherEnabled: config.quoteWatcherEnabled }); }
+function sendCard() { if (cardWin && !cardWin.isDestroyed()) cardWin.webContents.send('waitpet:card', { entry: currentEntry(), language, mode, index: currentIndex, total: list().length, typing, notice: '', quotes: lastQuotes, quoteWatcherEnabled: config.quoteWatcherEnabled, selectedQuote: config.selectedQuote }); }
 
 // ---------- windows ----------
 // A tray app keeps running after its windows die (GPU/renderer crash, closed helper).
@@ -239,6 +240,7 @@ function applyConfig() {
   applyPet();
   unread.start(config, unreadChanged);
   quotes.start(config, quotesChanged);
+  updateQuoteBadge();
 }
 
 // ---------- Petdex pet & nine animation states ----------
@@ -331,15 +333,44 @@ let lastQuotes = [];
 function quotesChanged(quotesList, state) {
   lastQuotes = quotesList;
   if (cardVisible) sendCard();
+  updateQuoteBadge();
   const strongest = quotesList.reduce((a, b) => Math.abs(b.changePercent) > Math.abs(a?.changePercent || 0) ? b : a, null);
+  const focused = config.selectedQuote ? quotesList.find((q) => q.code === config.selectedQuote) : null;
   if (tray) {
-    tray.setToolTip(quotesList.length
+    tray.setToolTip(focused ? '当前展示：' + focused.name + ' ' + focused.price.toFixed(3) + ' ' + (focused.changePercent >= 0 ? '+' : '') + focused.changePercent.toFixed(2) + '%' : (quotesList.length
       ? quotesList.map((q) => q.name + " " + q.price.toFixed(2) + " " + (q.changePercent >= 0 ? "+" : "") + q.changePercent.toFixed(2) + "%").join("  ·  ")
-      : "WaitPet — 盯盘模式已开启（暂无行情）");
+      : "WaitPet — 盯盘模式已开启（暂无行情）"));
     tray.setContextMenu(Menu.buildFromTemplate(trayTemplate()));
   }
   if (state) setState(state);
   else if (["jumping", "failed", "waving"].includes(petState)) setState(cardVisible ? "waiting" : "idle");
+}
+
+// ---------- Selected-quote badge above the pet ----------
+function ensureQuoteBadge() {
+  if (badgeWin && !badgeWin.isDestroyed()) return badgeWin;
+  badgeWin = new BrowserWindow({ width: 230, height: 32, frame: false, transparent: true, resizable: false,
+    alwaysOnTop: true, skipTaskbar: true, hasShadow: false, focusable: false, show: false, backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false } });
+  if (process.platform === 'darwin') badgeWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  badgeWin.loadFile(path.join(__dirname, 'badge.html'));
+  return badgeWin;
+}
+function updateQuoteBadge() {
+  const code = config.selectedQuote;
+  if (!config.quoteWatcherEnabled || !code || !petWin || petWin.isDestroyed()) { if (badgeWin && !badgeWin.isDestroyed()) badgeWin.hide(); return; }
+  const q = lastQuotes.find((x) => x.code === code);
+  if (!q) { if (badgeWin && !badgeWin.isDestroyed()) badgeWin.hide(); return; }
+  const win = ensureQuoteBadge();
+  const b = petWin.getBounds();
+  let x = Math.round(b.x + b.width / 2 - 115), y = Math.round(b.y - 40);
+  const area = screen.getDisplayMatching(b).workArea;
+  x = Math.min(Math.max(x, area.x + 8), area.x + area.width - 238);
+  y = Math.min(Math.max(y, area.y + 8), area.y + area.height - 40);
+  win.setBounds({ x, y, width: 230, height: 32 });
+  const text = q.name + '  ' + q.price.toFixed(3) + '  ' + (q.changePercent >= 0 ? '+' : '') + q.changePercent.toFixed(2) + '%';
+  win.webContents.send('waitpet:badge', { text });
+  win.showInactive();
 }
 
 // ---------- tray & menu ----------
@@ -413,7 +444,8 @@ function registerIpc() {
       case 'close-import': if (importWin && !importWin.isDestroyed()) importWin.close(); break;
       case 'activity': lastActivity = Date.now(); idleFired = false; break;
       case 'drag-start': dragging = action.pointer; break;
-      case 'drag-move': if (dragging && petWin) { const b = petWin.getBounds(); petWin.setBounds({ x: Math.round(b.x + action.dx), y: Math.round(b.y + action.dy), width: b.width, height: b.height }); setState(action.dx < 0 ? 'running-left' : 'running-right'); dragging = action.pointer; } break;
+      case 'drag-move': if (dragging && petWin) { const b = petWin.getBounds(); petWin.setBounds({ x: Math.round(b.x + action.dx), y: Math.round(b.y + action.dy), width: b.width, height: b.height }); setState(action.dx < 0 ? 'running-left' : 'running-right'); updateQuoteBadge(); dragging = action.pointer; } break;
+      case 'select-quote': { const code = action.code; saveConfig({ selectedQuote: config.selectedQuote === code ? '' : code }); updateQuoteBadge(); if (cardVisible) sendCard(); } break;
       case 'drag-end': if (dragging && config.snapToEdges && petWin) { const b = petWin.getBounds(); const area = screen.getDisplayMatching(petWin.getBounds()).workArea; const leftX = area.x + 12, rightX = area.x + area.width - b.width - 12; const x = Math.abs(b.x - leftX) < Math.abs(b.x - rightX) ? leftX : rightX; petWin.setBounds({ x, y: Math.min(Math.max(b.y, area.y + 12), area.y + area.height - b.height - 12), width: b.width, height: b.height }); } dragging = null; break;
       case 'get-config': broadcastConfig(); broadcastPet(); sendCard(); break;
       default: break;

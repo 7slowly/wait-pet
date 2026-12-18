@@ -181,6 +181,7 @@ final class CardView: NSView {
     var onMode: ((Mode) -> Void)?
     var onRefresh: (() -> Void)?
     var onQuoteView: ((Bool) -> Void)?
+    var onSelectQuote: ((String) -> Void)?
 
     private(set) var entry: Entry?
     private(set) var language: GlossLanguage = .zh
@@ -192,6 +193,7 @@ final class CardView: NSView {
     private(set) var statusMessage = ""
     private var buttons: [(rect: NSRect, action: () -> Void)] = []
     private(set) var quotes: [Quote] = []
+    var selectedQuote: String = ""
     private(set) var quoteWatcherEnabled = false
     var showQuotes = false
 
@@ -348,6 +350,14 @@ final class CardView: NSView {
         }
         var y = h - 96
         for q in quotes.prefix(3) {
+            let rowRect = CGRect(x: 14, y: y - 6, width: w - 28, height: 24)
+            if q.code == selectedQuote {
+                ctx.setFillColor(NSColor(calibratedRed: 0.88, green: 0.93, blue: 1.0, alpha: 0.8).cgColor)
+                ctx.addPath(CGPath(roundedRect: rowRect, cornerWidth: 6, cornerHeight: 6, transform: nil))
+                ctx.fillPath()
+            }
+            let code = q.code
+            buttons.append((rect: rowRect, action: { self.onSelectQuote?(code) }))
             drawText(q.name, at: CGPoint(x: 18, y: y), font: .systemFont(ofSize: 11, weight: .medium), color: ink)
             let price = String(format: "%.3f", q.price)
             let pw = textWidth(price, font: .monospacedSystemFont(ofSize: 11, weight: .regular))

@@ -41,11 +41,15 @@ function renderQuotes() {
   $('quotes').innerHTML = quotes.length
     ? quotes.slice(0, 4).map((q) => {
         const up = q.changePercent >= 0;
-        return '<div class="row"><span class="name">' + esc(q.name) + '</span><span class="price">' + q.price.toFixed(3) + '</span><span class="chg ' + (up ? 'up' : 'down') + '">' + (up ? '+' : '') + q.changePercent.toFixed(2) + '%</span></div>';
+        return '<div class="row' + (q.code === (state && state.selectedQuote) ? ' selected' : '') + '" data-code="' + esc(q.code) + '"><span class="name">' + esc(q.name) + '</span><span class="price">' + q.price.toFixed(3) + '</span><span class="chg ' + (up ? 'up' : 'down') + '">' + (up ? '+' : '') + q.changePercent.toFixed(2) + '%</span></div>';
       }).join('') + '<div class="disclaimer">westock 数据 · 可能有延迟，以交易所为准 · 不构成投资建议</div>'
     : '<div class="disclaimer">' + (state && state.quoteWatcherEnabled ? '暂无行情（非交易时段或未安装 westock CLI）' : '未开启盯盘模式') + '</div>';
 }
 $('quote-btn').addEventListener('click', () => { showQuotes = !showQuotes; render(); });
+$('quotes').addEventListener('click', (e) => {
+  const row = e.target.closest('.row');
+  if (row && row.dataset.code) act('select-quote', { code: row.dataset.code });
+});
 $('refresh').addEventListener('click', () => act('refresh'));
 $('lang').addEventListener('click', () => act('language'));
 $('close').addEventListener('click', () => act('hide-card'));
