@@ -21,6 +21,7 @@ struct PetConfig: Codable, Equatable {
     var framesIdle: Int = 6
     var petdexSlug: String = ""                // active Petdex pet (empty = built-in/legacy)
     var petdexDir: String = ""                // extra local pet directory
+    var petdexAutoSwitch: Bool = true         // auto-switch to pets installed by `npx petdex install`
     var unreadWatcherEnabled: Bool = false    // opt-in Accessibility badge awareness
     var unreadApps: String = "企业微信,微信,WeChat,WeCom"
     var unreadPollSeconds: Double = 3.0

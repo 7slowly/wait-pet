@@ -27,6 +27,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var petdexPet: Petdex.Pet?
     private var petState = "idle"
     private var stateReset: Timer?
+    private var petdexScanTimer: Timer?
+    private var knownPetdexSlugs: Set<String> = []
 
     // MARK: - Lifecycle
 
@@ -46,6 +48,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         WatchPaths.shared.start { [weak self] in self?.reloadWordbook() }
         startTimers()
+        startPetdexScanner()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -81,6 +84,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         let unread = NSMenuItem(title: "开启 / 关闭 新消息感应（只读角标）", action: #selector(toggleUnreadWatcher), keyEquivalent: "u")
         unread.target = self; menu.addItem(unread)
+        let auto = NSMenuItem(title: "自动切换到新安装的 Petdex 宠物", action: #selector(togglePetdexAutoSwitch), keyEquivalent: "")
+        auto.target = self; menu.addItem(auto)
+        let openPets = NSMenuItem(title: "打开 Codex 宠物目录…", action: #selector(openCodexPetsDir), keyEquivalent: "")
+        openPets.target = self; menu.addItem(openPets)
         let privacy = NSMenuItem(title: "辅助功能授权设置…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
         privacy.target = self; menu.addItem(privacy)
         menu.addItem(.separator())
@@ -364,6 +371,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         reload.target = self; menu.addItem(reload)
         let petdex = NSMenuItem(title: "导入 Petdex 宠物…", action: #selector(importSlugPrompt), keyEquivalent: "")
         petdex.target = self; menu.addItem(petdex)
+        let auto = NSMenuItem(title: "自动切换到新安装的 Petdex 宠物", action: #selector(togglePetdexAutoSwitch), keyEquivalent: "")
+        auto.target = self; menu.addItem(auto)
         let unread = NSMenuItem(title: "开启 / 关闭 新消息感应", action: #selector(toggleUnreadWatcher), keyEquivalent: "")
         unread.target = self; menu.addItem(unread)
         menu.addItem(.separator())
@@ -379,22 +388,62 @@ final class AppController: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.show()
     }
 
+    // MARK: - Petdex auto-detection (CLI-installed pets)
+
+    private func startPetdexScanner() {
+        knownPetdexSlugs = Set(Petdex.installedSlugs(config.petdexDir))
+        petdexScanTimer?.invalidate()
+        petdexScanTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.scanPetdex() }
+        }
+    }
+
+    private func scanPetdex() {
+        let slugs = Set(Petdex.installedSlugs(config.petdexDir))
+        let added = slugs.subtracting(knownPetdexSlugs)
+        knownPetdexSlugs = slugs
+        guard config.petdexAutoSwitch, let newest = added.sorted().last else { return }
+        ConfigStore.shared.update { $0.petdexSlug = newest }
+        setState("waving")
+        statusItem.button?.toolTip = "WaitPet — 已自动切换到新宠物 \(newest)"
+    }
+
+    @objc private func togglePetdexAutoSwitch(_ sender: NSMenuItem) {
+        ConfigStore.shared.update { $0.petdexAutoSwitch.toggle() }
+        sender.state = config.petdexAutoSwitch ? .on : .off
+    }
+
+    @objc private func openCodexPetsDir() {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/pets", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(togglePetdexAutoSwitch) {
+            menuItem.state = config.petdexAutoSwitch ? .on : .off
+        }
+        return true
+    }
+
     // MARK: - Petdex import
 
     @objc func importSlugPrompt() {
         let alert = NSAlert()
         alert.messageText = "导入 Petdex 宠物"
-        alert.informativeText = "输入 petdex.dev 上的 slug（例如 boba），会从公开 manifest 下载 pet.json 与 spritesheet 到本机。"
+        alert.informativeText = "可以直接粘贴 npx petdex@latest install shinchan、宠物页链接，或只填 slug（例如 boba）。也会自动检测你在终端里用官方 CLI 安装的宠物。"
         alert.addButton(withTitle: "导入")
         alert.addButton(withTitle: "取消")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "boba"
+        field.placeholderString = "npx petdex@latest install shinchan / boba"
         field.stringValue = config.petdexSlug
         alert.accessoryView = field
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let slug = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !slug.isEmpty else { return }
+        guard let slug = Petdex.parseSlug(field.stringValue) else {
+            notify(title: "无法识别", text: "请输入 slug、npx petdex install <slug> 命令或 petdex.dev 宠物链接")
+            return
+        }
         Task { @MainActor in
             do {
                 let pet = try await Petdex.install(slug: slug)

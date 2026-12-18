@@ -80,15 +80,27 @@ open .build/WaitPet.app         # 首次打开（ad-hoc 签名）
 
 九个状态行顺序：`idle`(0) / `running-right`(1) / `running-left`(2) / `waving`(3) / `jumping`(4) / `failed`(5) / `waiting`(6) / `running`(7) / `review`(8)；v2 多出的两行留给消费方。
 
+### 最省事：直接用官方 CLI
+
+在终端跑官方命令即可，应用会自动发现并切换（每 3 秒扫一次 `~/.codex/pets/`、`~/.petdex/pets/` 和应用自己的 `pets/`）：
+
+```bash
+npx petdex@latest install shinchan
+```
+
+不用打开任何导入窗口。想关掉自动切换：菜单栏 `🐳` → 取消「自动切换到新安装的 Petdex 宠物」（配置 `petdexAutoSwitch`，默认 `true`）；「打开 Codex 宠物目录…」可直接打开该目录。
+
+「导入 Petdex 宠物…」的输入框也接受**整条命令**：`npx petdex@latest install shinchan`、`npx petdex install shinchan`、宠物页链接 `https://petdex.dev/pets/shinchan`、安装链接、或纯 slug，都会解析出 slug 后下载并启用（Electron 导入窗口同样支持）。
+
 ### 三种导入方式
 
 | 方式 | 入口 | 落到哪里 |
 | --- | --- | --- |
-| 在线 slug | 「导入 Petdex 宠物…」输入 `boba` | 读 [公开 manifest](https://petdex.dev/api/manifest)（缓存到本地），下载 `spritesheetUrl` + `petJsonUrl` 到 `~/Library/Application Support/WaitPet/pets/<slug>/`（Windows：`%APPDATA%\WaitPet\pets\`） |
+| 在线 slug / 命令 | 「导入 Petdex 宠物…」输入 `boba` 或整条 `npx petdex@latest install shinchan` | 读 [公开 manifest](https://petdex.dev/api/manifest)（缓存到本地），下载 `spritesheetUrl` + `petJsonUrl` 到 `~/Library/Application Support/WaitPet/pets/<slug>/`（Windows：`%APPDATA%\WaitPet\pets\`） |
 | 本地目录 | 「导入本地目录…」选含 `pet.json` + `spritesheet` 的文件夹 | 把该目录的父目录写进 `petdexDir`，slug 写进 `petdexSlug` |
 | 已安装宠物 | `~/.codex/pets/`（`npx petdex install <slug>` 的产物）、`~/.petdex/pets/`、应用自己的 `pets/` 目录自动被扫描 | macOS 设置窗口 / 托盘菜单切换；Electron 导入窗口有「切换已安装的宠物」下拉框 |
 
-也可用 [安装脚本](https://petdex.dev/install/boba) 或 `npx petdex install <slug>` 自己放好目录，再在应用里选。
+也可用 [安装脚本](https://petdex.dev/install/boba) 自己放好目录；新出现的宠物会被自动切换（或手动在菜单/下拉框里选）。
 
 ### 九状态如何联动
 

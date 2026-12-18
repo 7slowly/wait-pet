@@ -127,6 +127,16 @@ async function installSlug(slug, supportDir) {
   return pet;
 }
 
+function parseSlug(input) {
+  const text = String(input || '').trim();
+  if (!text) return null;
+  const cmd = text.match(/install\s+([a-z0-9][a-z0-9_-]*)/);
+  if (cmd) return cmd[1];
+  const url = text.match(/petdex\.dev\/(?:pets|install)\/([a-z0-9][a-z0-9_-]*)/);
+  if (url) return url[1];
+  return /^[a-z0-9][a-z0-9_-]*$/.test(text) ? text : null;
+}
+
 function installLocal(dir, supportDir) {
   const pet = petInfo(dir);
   if (!pet) throw new Error('目录里找不到 pet.json 或可解码的 spritesheet');
@@ -134,4 +144,4 @@ function installLocal(dir, supportDir) {
 }
 
 module.exports = { STATES, DEFAULT_FRAMES, CELL_W, CELL_H, imageSize, roots, petInfo,
-  installedSlugs, loadPet, stateRow, frameCount, manifest, installSlug, installLocal };
+  installedSlugs, loadPet, stateRow, frameCount, manifest, installSlug, installLocal, parseSlug };

@@ -108,6 +108,33 @@ enum Petdex {
         return nil
     }
 
+    /// Accepts a slug, an `npx petdex[@latest] install <slug>` command, an install URL or a pet page URL.
+    static func parseSlug(_ input: String) -> String? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let ns = text as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        if let regex = try? NSRegularExpression(pattern: #"install\s+([a-z0-9][a-z0-9_-]*)"#),
+           let match = regex.firstMatch(in: text, range: full), match.numberOfRanges >= 2 {
+            return ns.substring(with: match.range(at: 1))
+        }
+        if let urlRegex = try? NSRegularExpression(pattern: #"petdex\.dev/(?:pets|install)/([a-z0-9][a-z0-9_-]*)"#),
+           let match = urlRegex.firstMatch(in: text, range: full), match.numberOfRanges >= 2 {
+            return ns.substring(with: match.range(at: 1))
+        }
+        if let url = URL(string: text), (url.host ?? "").contains("petdex.dev") {
+            let parts = url.path.split(separator: "/")
+            for key in ["pets", "install"] {
+                if let index = parts.firstIndex(of: Substring(key)), index + 1 < parts.count {
+                    return String(parts[index + 1])
+                }
+            }
+        }
+        let plain = try? NSRegularExpression(pattern: #"^[a-z0-9][a-z0-9_-]*$"#)
+        if plain?.firstMatch(in: text, range: full) != nil { return text }
+        return nil
+    }
+
     static func row(for state: String, pet: Pet) -> Int {
         guard let index = states.firstIndex(of: state) else { return 0 }
         return min(index, pet.rows - 1)

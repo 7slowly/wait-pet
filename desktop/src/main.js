@@ -17,6 +17,7 @@ const DEFAULT_CONFIG = {
   atlasPath: '', frameWidth: 192, frameHeight: 208, framesIdle: 6,
   petdexSlug: '', petdexDir: '',
   unreadWatcherEnabled: false, unreadApps: '企业微信,微信,WeChat,WeCom', unreadPollSeconds: 3,
+  petdexAutoSwitch: true,
 };
 
 let config = { ...DEFAULT_CONFIG };
@@ -224,7 +225,9 @@ function createImportWindow() {
   importWin.on('closed', () => { importWin = null; });
 }
 function importStatus(text) { if (importWin && !importWin.isDestroyed()) importWin.webContents.send('waitpet:import-status', { text }); }
-async function doInstallSlug(slug) {
+async function doInstallSlug(input) {
+  const slug = petdex.parseSlug(input);
+  if (!slug) { importStatus('无法识别：请输入 slug、npx petdex install <slug> 或宠物页链接'); return; }
   try {
     importStatus('正在从 petdex.dev 下载…');
     const pet = await petdex.installSlug(slug, SUPPORT_DIR);
@@ -254,6 +257,25 @@ function unreadChanged(total, hasNew) {
   else if (total === 0 && petState === 'waving') setState(cardVisible ? 'waiting' : 'idle');
 }
 
+// ---------- Auto-detect pets installed by `npx petdex install` ----------
+let petdexScanTimer = null;
+let knownPetdexSlugs = new Set();
+function startPetdexScanner() {
+  knownPetdexSlugs = new Set(petdex.installedSlugs(SUPPORT_DIR, config.petdexDir));
+  if (petdexScanTimer) clearInterval(petdexScanTimer);
+  petdexScanTimer = setInterval(() => {
+    const slugs = new Set(petdex.installedSlugs(SUPPORT_DIR, config.petdexDir));
+    const added = [...slugs].filter((s) => !knownPetdexSlugs.has(s));
+    knownPetdexSlugs = slugs;
+    if (!config.petdexAutoSwitch || !added.length) return;
+    const newest = added[added.length - 1];
+    saveConfig({ petdexSlug: newest });
+    applyPet();
+    setState('waving');
+    if (tray) tray.setToolTip('WaitPet — 已自动切换到新宠物 ' + newest);
+  }, 3000);
+}
+
 // ---------- tray & menu ----------
 function buildTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'trayTemplate.png'));
@@ -267,6 +289,8 @@ function buildTray() {
     { type: 'separator' },
     { label: '重新加载词库', click: reloadWordbook },
     { label: '新消息感应（只读窗口标题角标）', type: 'checkbox', checked: config.unreadWatcherEnabled, click: (item) => saveConfig({ unreadWatcherEnabled: item.checked }) },
+    { label: '自动切换到新安装的 Petdex 宠物', type: 'checkbox', checked: config.petdexAutoSwitch, click: (item) => saveConfig({ petdexAutoSwitch: item.checked }) },
+    { label: '打开 Codex 宠物目录', click: () => { const dir = path.join(require('node:os').homedir(), '.codex', 'pets'); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); } },
     { label: '导入 Petdex 宠物…', click: createImportWindow },
     { label: '打开配置目录', click: () => shell.openPath(SUPPORT_DIR) },
     { label: '退出 WaitPet', click: () => { app.isQuitting = true; app.quit(); } },
@@ -367,6 +391,7 @@ app.whenReady().then(() => {
     if (petWin && !petWin.isDestroyed()) petWin.webContents.send('waitpet:frame', frame);
   }, 160);
   idleTimer = setInterval(idleTick, 1000);
+  startPetdexScanner();
 });
 
 function recalibrate() {
@@ -376,4 +401,4 @@ function recalibrate() {
 }
 
 app.on('window-all-closed', () => { /* tray app keeps running */ });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(frameTimer); clearInterval(idleTimer); unread.stop(); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(frameTimer); clearInterval(idleTimer); if (petdexScanTimer) clearInterval(petdexScanTimer); unread.stop(); });
