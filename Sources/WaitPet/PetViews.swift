@@ -193,7 +193,7 @@ final class CardView: NSView {
     private var buttons: [(rect: NSRect, action: () -> Void)] = []
     private(set) var quotes: [Quote] = []
     private(set) var quoteWatcherEnabled = false
-    private(set) var showQuotes = false
+    var showQuotes = false
 
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
@@ -258,9 +258,11 @@ final class CardView: NSView {
         let green = NSColor(calibratedRed: 0.12, green: 0.55, blue: 0.25, alpha: 1)
 
         drawText(showQuotes ? "行情快照" : "等待时的单词卡", at: CGPoint(x: 18, y: h - 30), font: .systemFont(ofSize: 13, weight: .semibold), color: ink)
-        let progress = total > 0 ? "\(index + 1) / \(total)" : "—"
-        let progressWidth = textWidth(progress, font: .systemFont(ofSize: 11))
-        drawText(progress, at: CGPoint(x: w - 96 - progressWidth, y: h - 28), font: .systemFont(ofSize: 11), color: tertiary)
+        if !showQuotes {
+            let progress = total > 0 ? "\(index + 1) / \(total)" : "—"
+            let progressWidth = textWidth(progress, font: .systemFont(ofSize: 11))
+            drawText(progress, at: CGPoint(x: w - 96 - progressWidth, y: h - 28), font: .systemFont(ofSize: 11), color: tertiary)
+        }
 
         addButton("↻", x: w - 96, y: h - 32, size: CGSize(width: 22, height: 22)) { self.onRefresh?() }
         addButton(language.title, x: w - 70, y: h - 32, size: CGSize(width: 40, height: 22)) { self.onLanguage?() }
@@ -292,12 +294,14 @@ final class CardView: NSView {
         if !notice.isEmpty {
             drawText(notice, at: CGPoint(x: 18, y: h - 90), font: .systemFont(ofSize: 11), color: secondary)
         } else if !quotes.isEmpty {
-            let summary = quotes.prefix(3).map { "\($0.name) \(String(format: "%+.2f", $0.changePercent))%" }.joined(separator: "  ·  ")
-            drawWrapped(summary, in: CGRect(x: 12, y: h - 92, width: w - 24, height: 16),
-                        font: .systemFont(ofSize: 10.5), color: tertiary, centered: true)
+            // Keep this on ONE short line: full names live in the 行情 panel.
+            let summary = "行情  " + quotes.prefix(3).map { String(format: "%+.2f%%", $0.changePercent) }.joined(separator: "  ·  ")
+            let font = NSFont.systemFont(ofSize: 10.5)
+            drawText(summary, at: CGPoint(x: (w - textWidth(summary, font: font)) / 2, y: h - 92),
+                     font: font, color: tertiary)
         } else if quoteWatcherEnabled {
-            drawWrapped("盯盘已开启 · 点「行情」查看快照", in: CGRect(x: 12, y: h - 92, width: w - 24, height: 16),
-                        font: .systemFont(ofSize: 10.5), color: tertiary, centered: true)
+            drawText("盯盘已开启 · 点「行情」查看快照", at: CGPoint(x: 18, y: h - 92),
+                     font: .systemFont(ofSize: 10.5), color: tertiary)
         }
 
         guard let entry else {
@@ -306,7 +310,7 @@ final class CardView: NSView {
             return
         }
 
-        drawWrapped(language.text(entry), in: CGRect(x: 18, y: h - 118, width: w - 36, height: 40), font: .systemFont(ofSize: 14), color: secondary, centered: true)
+        drawWrapped(language.text(entry), in: CGRect(x: 18, y: h - 130, width: w - 36, height: 34), font: .systemFont(ofSize: 13), color: secondary, centered: true)
 
         let chars = Array(entry.word)
         let cellW: CGFloat = mode == .phrase ? 16 : 21
@@ -342,8 +346,8 @@ final class CardView: NSView {
                         font: .systemFont(ofSize: 12), color: secondary, centered: true)
             return
         }
-        var y = h - 100
-        for q in quotes.prefix(4) {
+        var y = h - 96
+        for q in quotes.prefix(3) {
             drawText(q.name, at: CGPoint(x: 18, y: y), font: .systemFont(ofSize: 11, weight: .medium), color: ink)
             let price = String(format: "%.3f", q.price)
             let pw = textWidth(price, font: .monospacedSystemFont(ofSize: 11, weight: .regular))

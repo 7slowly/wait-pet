@@ -36,7 +36,7 @@ function renderQuotes() {
   document.querySelector('.card').classList.toggle('show-quotes', showQuotes);
   $('quote-btn').classList.toggle('active', showQuotes);
   document.querySelector('.title').textContent = showQuotes ? '行情快照' : '等待时的单词卡';
-  const summary = quotes.slice(0, 3).map((q) => esc(q.name) + ' ' + (q.changePercent >= 0 ? '+' : '') + q.changePercent.toFixed(2) + '%').join('  ·  ');
+  const summary = quotes.length ? '行情  ' + quotes.slice(0, 3).map((q) => (q.changePercent >= 0 ? '+' : '') + q.changePercent.toFixed(2) + '%').join('  ·  ') : '';
   $('quotes-summary').textContent = showQuotes ? '' : (summary || (state && state.quoteWatcherEnabled ? '盯盘已开启 · 点「行情」查看快照' : ''));
   $('quotes').innerHTML = quotes.length
     ? quotes.slice(0, 4).map((q) => {
