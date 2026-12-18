@@ -29,6 +29,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var stateReset: Timer?
     private var petdexScanTimer: Timer?
     private var knownPetdexSlugs: Set<String> = []
+    private var quoteMenu: NSMenu?
+    private var lastQuotes: [Quote] = []
 
     /// Above full-screen app windows; NSFloatingWindowLevel (3) is hidden in full-screen Spaces.
     private let overlayLevel = NSWindow.Level.popUpMenu
@@ -85,6 +87,16 @@ final class AppController: NSObject, NSApplicationDelegate {
         let reload = NSMenuItem(title: "重新加载词库", action: #selector(reloadWordbook), keyEquivalent: "r")
         reload.target = self; menu.addItem(reload)
         menu.addItem(.separator())
+        let quotes = NSMenuItem(title: "行情快照（westock）", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        quotes.submenu = submenu
+        quoteMenu = submenu
+        submenu.addItem(withTitle: "开启盯盘模式后显示", action: nil, keyEquivalent: "")
+        menu.addItem(quotes)
+        let quoteToggle = NSMenuItem(title: "盯盘模式（westock 行情）", action: #selector(toggleQuoteWatcher), keyEquivalent: "d")
+        quoteToggle.target = self; menu.addItem(quoteToggle)
+        let quoteRefresh = NSMenuItem(title: "立即刷新行情", action: #selector(refreshQuotes), keyEquivalent: "")
+        quoteRefresh.target = self; menu.addItem(quoteRefresh)
         let unread = NSMenuItem(title: "开启 / 关闭 新消息感应（只读角标）", action: #selector(toggleUnreadWatcher), keyEquivalent: "u")
         unread.target = self; menu.addItem(unread)
         let auto = NSMenuItem(title: "自动切换到新安装的 Petdex 宠物", action: #selector(togglePetdexAutoSwitch), keyEquivalent: "")
@@ -177,7 +189,70 @@ final class AppController: NSObject, NSApplicationDelegate {
         petRenderer.setState(petState, pet: petdexPet)
         if config.hotkeyEnabled { registerHotkey() } else { unregisterHotkey() }
         configureUnreadWatcher()
+        configureQuoteWatcher()
         refreshCard()
+    }
+
+    // MARK: - Market watch (westock CLI)
+
+    private func configureQuoteWatcher() {
+        if config.quoteWatcherEnabled {
+            QuoteWatcher.shared.start(codes: config.watchlistCodes, pollSeconds: config.quotePollSeconds,
+                                      alertPercent: config.alertPercent, tradingHoursOnly: config.quoteTradingHoursOnly,
+                                      cliPath: config.westockPath) { [weak self] quotes, state in
+                Task { @MainActor in self?.quoteChanged(quotes, state: state) }
+            }
+            statusItem.button?.toolTip = "WaitPet — 盯盘模式已开启（westock 行情）"
+        } else {
+            QuoteWatcher.shared.stop()
+            lastQuotes = []
+            quoteMenu?.removeAllItems()
+            quoteMenu?.addItem(withTitle: "开启盯盘模式后显示", action: nil, keyEquivalent: "")
+            if !(statusItem.button?.toolTip ?? "").contains("未读") {
+                statusItem.button?.title = "🐳"
+            }
+        }
+    }
+
+    private func quoteChanged(_ quotes: [Quote], state: String?) {
+        lastQuotes = quotes
+        let strongest = quotes.max(by: { abs($0.changePercent) < abs($1.changePercent) })
+        if let top = strongest, !quotes.isEmpty {
+            let sign = top.changePercent >= 0 ? "+" : ""
+            statusItem.button?.title = "🐳 \(sign)\(String(format: "%.2f", top.changePercent))%"
+            statusItem.button?.toolTip = quotes.map { "\($0.name) \(String(format: "%.2f", $0.price))  \(String(format: "%+.2f", $0.changePercent))%" }.joined(separator: "  ·  ")
+        }
+        quoteMenu?.removeAllItems()
+        if quotes.isEmpty {
+            quoteMenu?.addItem(withTitle: "暂无行情（非交易时段或未安装 westock CLI）", action: nil, keyEquivalent: "")
+        } else {
+            for q in quotes {
+                quoteMenu?.addItem(withTitle: "\(q.name)  \(String(format: "%.2f", q.price))  \(String(format: "%+.2f", q.changePercent))%",
+                                   action: nil, keyEquivalent: "")
+            }
+        }
+        if let state {
+            setState(state)
+        } else if ["jumping", "failed", "waving"].contains(petState) {
+            setState(cardVisible ? "waiting" : "idle")
+        }
+    }
+
+    @objc private func toggleQuoteWatcher(_ sender: NSMenuItem) {
+        ConfigStore.shared.update { $0.quoteWatcherEnabled.toggle() }
+        sender.state = config.quoteWatcherEnabled ? .on : .off
+    }
+
+    @objc private func refreshQuotes() { QuoteWatcher.shared.refresh() }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(togglePetdexAutoSwitch) {
+            menuItem.state = config.petdexAutoSwitch ? .on : .off
+        }
+        if menuItem.action == #selector(toggleQuoteWatcher) {
+            menuItem.state = config.quoteWatcherEnabled ? .on : .off
+        }
+        return true
     }
 
     // MARK: - New-message awareness (metadata only)
@@ -422,13 +497,6 @@ final class AppController: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(dir)
     }
 
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(togglePetdexAutoSwitch) {
-            menuItem.state = config.petdexAutoSwitch ? .on : .off
-        }
-        return true
-    }
-
     // MARK: - Petdex import
 
     @objc func importSlugPrompt() {
@@ -646,7 +714,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let box = NSStackView(views: [check("alwaysOnTop", "始终置顶"), check("snapToEdges", "拖动后吸附屏幕边缘"),
                                        check("draggable", "允许拖动"), check("clickShowsCard", "点击宠物弹出单词卡"),
                                        check("hotkeyEnabled", "启用全局热键 Ctrl+Option+V"),
-                                       check("unreadWatcherEnabled", "有未读消息时挥手（需辅助功能授权，只读角标）")])
+                                       check("unreadWatcherEnabled", "有未读消息时挥手（需辅助功能授权，只读角标）"),
+                                       check("quoteWatcherEnabled", "盯盘模式（westock 行情）")])
         box.orientation = .vertical
         box.alignment = .leading
         stack.addArrangedSubview(box)
@@ -680,6 +749,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         unreadHint.textColor = .secondaryLabelColor
         unreadHint.widthAnchor.constraint(equalToConstant: 420).isActive = true
         stack.addArrangedSubview(unreadHint)
+
+        let quoteLabel = NSTextField(labelWithString: "盯盘模式（westock CLI，默认关闭）")
+        quoteLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        stack.addArrangedSubview(quoteLabel)
+        stack.addArrangedSubview(row("自选代码（逗号分隔，带前缀）", textField("watchlist")))
+        stack.addArrangedSubview(row("轮询秒数（30–600）", textField("quotePollSeconds", width: 60)))
+        stack.addArrangedSubview(row("异动阈值 %（0.1–20）", textField("alertPercent", width: 60)))
+        stack.addArrangedSubview(row("westock CLI 路径（空=自动）", textField("westockPath")))
+        let hours = check("quoteTradingHoursOnly", "只在 A 股交易时段轮询")
+        stack.addArrangedSubview(hours)
+        let quoteHint = NSTextField(wrappingLabelWithString: "通过本机 westock CLI（腾讯自选股数据接口）读取客观行情，涨/跌/异动映射到宠物动作；只做提醒、不代下单、不上传持仓。行情可能有延迟，以交易所官方为准，不构成投资建议。")
+        quoteHint.font = .systemFont(ofSize: 11)
+        quoteHint.textColor = .secondaryLabelColor
+        quoteHint.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        stack.addArrangedSubview(quoteHint)
 
         let hint = NSTextField(wrappingLabelWithString: "词库：~/Library/Application Support/WaitPet/words.json（改完自动热加载）。Petdex 图集缓存在同目录 pets/<slug>/；素材版权归各自提交者，仅在本机导入使用，不随应用分发。图集留空且未设 slug 时使用内置小鲸鱼。")
         hint.font = .systemFont(ofSize: 11)
@@ -725,6 +809,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         checks["clickShowsCard"]?.state = c.clickShowsCard ? .on : .off
         checks["hotkeyEnabled"]?.state = c.hotkeyEnabled ? .on : .off
         checks["unreadWatcherEnabled"]?.state = c.unreadWatcherEnabled ? .on : .off
+        checks["quoteWatcherEnabled"]?.state = c.quoteWatcherEnabled ? .on : .off
+        checks["quoteTradingHoursOnly"]?.state = c.quoteTradingHoursOnly ? .on : .off
+        fields["watchlist"]?.stringValue = c.watchlist
+        fields["quotePollSeconds"]?.stringValue = String(Int(c.quotePollSeconds))
+        fields["alertPercent"]?.stringValue = String(c.alertPercent)
+        fields["westockPath"]?.stringValue = c.westockPath
         fields["unreadApps"]?.stringValue = c.unreadApps
         fields["unreadPollSeconds"]?.stringValue = String(Int(c.unreadPollSeconds))
     }
@@ -745,6 +835,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             case "petdexDir": c.petdexDir = value
             case "unreadApps": c.unreadApps = value
             case "unreadPollSeconds": c.unreadPollSeconds = Double(value) ?? c.unreadPollSeconds
+            case "watchlist": c.watchlist = value
+            case "quotePollSeconds": c.quotePollSeconds = Double(value) ?? c.quotePollSeconds
+            case "alertPercent": c.alertPercent = Double(value) ?? c.alertPercent
+            case "westockPath": c.westockPath = value
             default: break
             }
         }
@@ -768,6 +862,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             case "clickShowsCard": c.clickShowsCard = on
             case "hotkeyEnabled": c.hotkeyEnabled = on
             case "unreadWatcherEnabled": c.unreadWatcherEnabled = on
+            case "quoteWatcherEnabled": c.quoteWatcherEnabled = on
+            case "quoteTradingHoursOnly": c.quoteTradingHoursOnly = on
             default: break
             }
         }

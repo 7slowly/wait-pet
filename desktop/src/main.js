@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const petdex = require('./petdex.js');
 const unread = require('./unread.js');
+const quotes = require('./quotes.js');
 
 const SUPPORT_DIR = app.getPath('userData');
 const CONFIG_PATH = path.join(SUPPORT_DIR, 'pet.json');
@@ -18,6 +19,8 @@ const DEFAULT_CONFIG = {
   petdexSlug: '', petdexDir: '',
   unreadWatcherEnabled: false, unreadApps: '企业微信,微信,WeChat,WeCom', unreadPollSeconds: 3,
   petdexAutoSwitch: true,
+  quoteWatcherEnabled: false, watchlist: 'sh600519,sz300750,sh000300', quotePollSeconds: 60,
+  alertPercent: 2.0, quoteTradingHoursOnly: true, westockPath: '',
 };
 
 let config = { ...DEFAULT_CONFIG };
@@ -61,6 +64,8 @@ function clampConfig(c) {
     frameHeight: Math.min(1024, Math.max(16, parseInt(c.frameHeight, 10) || 208)),
     framesIdle: Math.min(32, Math.max(1, parseInt(c.framesIdle, 10) || 6)),
     unreadPollSeconds: Math.min(60, Math.max(2, Number(c.unreadPollSeconds) || 3)),
+    quotePollSeconds: Math.min(600, Math.max(30, Number(c.quotePollSeconds) || 60)),
+    alertPercent: Math.min(20, Math.max(0.1, Number(c.alertPercent) || 2)),
   };
 }
 function saveConfig(next) {
@@ -192,6 +197,7 @@ function applyConfig() {
   registerHotkey();
   applyPet();
   unread.start(config, unreadChanged);
+  quotes.start(config, quotesChanged);
 }
 
 // ---------- Petdex pet & nine animation states ----------
@@ -279,25 +285,50 @@ function startPetdexScanner() {
   }, 3000);
 }
 
+// ---------- Market watch (westock CLI) ----------
+let lastQuotes = [];
+function quotesChanged(quotesList, state) {
+  lastQuotes = quotesList;
+  const strongest = quotesList.reduce((a, b) => Math.abs(b.changePercent) > Math.abs(a?.changePercent || 0) ? b : a, null);
+  if (tray) {
+    tray.setToolTip(quotesList.length
+      ? quotesList.map((q) => q.name + " " + q.price.toFixed(2) + " " + (q.changePercent >= 0 ? "+" : "") + q.changePercent.toFixed(2) + "%").join("  ·  ")
+      : "WaitPet — 盯盘模式已开启（暂无行情）");
+    tray.setContextMenu(Menu.buildFromTemplate(trayTemplate()));
+  }
+  if (state) setState(state);
+  else if (["jumping", "failed", "waving"].includes(petState)) setState(cardVisible ? "waiting" : "idle");
+}
+
 // ---------- tray & menu ----------
+function trayTemplate() {
+  return [
+    { label: "显示 / 隐藏单词卡", click: toggleCard },
+    { type: "separator" },
+    { label: "单词模式", type: "radio", checked: mode === "word", click: () => switchMode("word") },
+    { label: "口语模式", type: "radio", checked: mode === "phrase", click: () => switchMode("phrase") },
+    { type: "separator" },
+    { label: "行情快照（westock）", submenu: lastQuotes.length
+      ? lastQuotes.map((q) => ({ label: q.name + "  " + q.price.toFixed(2) + "  " + (q.changePercent >= 0 ? "+" : "") + q.changePercent.toFixed(2) + "%" }))
+      : [{ label: "开启盯盘模式后显示", enabled: false }] },
+    { label: "盯盘模式（westock 行情）", type: "checkbox", checked: config.quoteWatcherEnabled, click: (item) => saveConfig({ quoteWatcherEnabled: item.checked }) },
+    { label: "立即刷新行情", click: () => quotes.refresh() },
+    { label: "新消息感应（只读窗口标题角标）", type: "checkbox", checked: config.unreadWatcherEnabled, click: (item) => saveConfig({ unreadWatcherEnabled: item.checked }) },
+    { label: "自动切换到新安装的 Petdex 宠物", type: "checkbox", checked: config.petdexAutoSwitch, click: (item) => saveConfig({ petdexAutoSwitch: item.checked }) },
+    { label: "打开 Codex 宠物目录", click: () => { const dir = path.join(require("node:os").homedir(), ".codex", "pets"); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); } },
+    { type: "separator" },
+    { label: "重新加载词库", click: reloadWordbook },
+    { label: "导入 Petdex 宠物…", click: createImportWindow },
+    { label: "打开配置目录", click: () => shell.openPath(SUPPORT_DIR) },
+    { label: "退出 WaitPet", click: () => { app.isQuitting = true; app.quit(); } },
+  ];
+}
+
 function buildTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'trayTemplate.png'));
   tray = new Tray(icon.resize({ width: 18, height: 18 }));
   tray.setToolTip('WaitPet — 点击宠物开始拼写');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '显示 / 隐藏单词卡', click: toggleCard },
-    { type: 'separator' },
-    { label: '单词模式', type: 'radio', checked: mode === 'word', click: () => switchMode('word') },
-    { label: '口语模式', type: 'radio', checked: mode === 'phrase', click: () => switchMode('phrase') },
-    { type: 'separator' },
-    { label: '重新加载词库', click: reloadWordbook },
-    { label: '新消息感应（只读窗口标题角标）', type: 'checkbox', checked: config.unreadWatcherEnabled, click: (item) => saveConfig({ unreadWatcherEnabled: item.checked }) },
-    { label: '自动切换到新安装的 Petdex 宠物', type: 'checkbox', checked: config.petdexAutoSwitch, click: (item) => saveConfig({ petdexAutoSwitch: item.checked }) },
-    { label: '打开 Codex 宠物目录', click: () => { const dir = path.join(require('node:os').homedir(), '.codex', 'pets'); fs.mkdirSync(dir, { recursive: true }); shell.openPath(dir); } },
-    { label: '导入 Petdex 宠物…', click: createImportWindow },
-    { label: '打开配置目录', click: () => shell.openPath(SUPPORT_DIR) },
-    { label: '退出 WaitPet', click: () => { app.isQuitting = true; app.quit(); } },
-  ]));
+  tray.setContextMenu(Menu.buildFromTemplate(trayTemplate()));
   tray.on('click', toggleCard);
 }
 function switchMode(next) { if (next === mode) return; mode = next; refreshCard(); broadcastConfig(); }
@@ -404,4 +435,4 @@ function recalibrate() {
 }
 
 app.on('window-all-closed', () => { /* tray app keeps running */ });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(frameTimer); clearInterval(idleTimer); if (petdexScanTimer) clearInterval(petdexScanTimer); unread.stop(); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(frameTimer); clearInterval(idleTimer); if (petdexScanTimer) clearInterval(petdexScanTimer); unread.stop(); quotes.stop(); });

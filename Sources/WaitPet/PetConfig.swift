@@ -25,6 +25,12 @@ struct PetConfig: Codable, Equatable {
     var unreadWatcherEnabled: Bool = false    // opt-in Accessibility badge awareness
     var unreadApps: String = "企业微信,微信,WeChat,WeCom"
     var unreadPollSeconds: Double = 3.0
+    var quoteWatcherEnabled: Bool = false   // opt-in westock quote polling
+    var watchlist: String = "sh600519,sz300750,sh000300"
+    var quotePollSeconds: Double = 60
+    var alertPercent: Double = 2.0
+    var quoteTradingHoursOnly: Bool = true
+    var westockPath: String = ""
 
     static let storeURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -59,6 +65,8 @@ struct PetConfig: Codable, Equatable {
         copy.frameHeight = min(1024, max(16, frameHeight))
         copy.framesIdle = min(32, max(1, framesIdle))
         copy.unreadPollSeconds = min(60, max(2, unreadPollSeconds))
+        copy.quotePollSeconds = min(600, max(30, quotePollSeconds))
+        copy.alertPercent = min(20, max(0.1, alertPercent))
         return copy
     }
 
@@ -66,6 +74,55 @@ struct PetConfig: Codable, Equatable {
 
     var unreadAppList: [String] {
         unreadApps.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    var watchlistCodes: [String] {
+        watchlist.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    init() {}
+
+    // Partial pet.json files are common (users edit only one key). Synthesized Decodable
+    // requires every key, so decode each field with a default instead.
+    private enum CodingKeys: String, CodingKey {
+        case name, accentColor, scale, opacity, alwaysOnTop, snapToEdges, draggable, idleTriggerSeconds
+        case clickShowsCard, hotkeyEnabled, hotkeyKeyCode, hotkeyModifiers, atlasPath, frameWidth
+        case frameHeight, framesIdle, petdexSlug, petdexDir, petdexAutoSwitch
+        case unreadWatcherEnabled, unreadApps, unreadPollSeconds
+        case quoteWatcherEnabled, watchlist, quotePollSeconds, alertPercent, quoteTradingHoursOnly, westockPath
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = PetConfig()
+        name = (try? c.decode(String.self, forKey: .name)) ?? d.name
+        accentColor = (try? c.decode(String.self, forKey: .accentColor)) ?? d.accentColor
+        scale = (try? c.decode(Double.self, forKey: .scale)) ?? d.scale
+        opacity = (try? c.decode(Double.self, forKey: .opacity)) ?? d.opacity
+        alwaysOnTop = (try? c.decode(Bool.self, forKey: .alwaysOnTop)) ?? d.alwaysOnTop
+        snapToEdges = (try? c.decode(Bool.self, forKey: .snapToEdges)) ?? d.snapToEdges
+        draggable = (try? c.decode(Bool.self, forKey: .draggable)) ?? d.draggable
+        idleTriggerSeconds = (try? c.decode(Double.self, forKey: .idleTriggerSeconds)) ?? d.idleTriggerSeconds
+        clickShowsCard = (try? c.decode(Bool.self, forKey: .clickShowsCard)) ?? d.clickShowsCard
+        hotkeyEnabled = (try? c.decode(Bool.self, forKey: .hotkeyEnabled)) ?? d.hotkeyEnabled
+        hotkeyKeyCode = (try? c.decode(UInt32.self, forKey: .hotkeyKeyCode)) ?? d.hotkeyKeyCode
+        hotkeyModifiers = (try? c.decode(UInt32.self, forKey: .hotkeyModifiers)) ?? d.hotkeyModifiers
+        atlasPath = (try? c.decode(String.self, forKey: .atlasPath)) ?? d.atlasPath
+        frameWidth = (try? c.decode(Int.self, forKey: .frameWidth)) ?? d.frameWidth
+        frameHeight = (try? c.decode(Int.self, forKey: .frameHeight)) ?? d.frameHeight
+        framesIdle = (try? c.decode(Int.self, forKey: .framesIdle)) ?? d.framesIdle
+        petdexSlug = (try? c.decode(String.self, forKey: .petdexSlug)) ?? d.petdexSlug
+        petdexDir = (try? c.decode(String.self, forKey: .petdexDir)) ?? d.petdexDir
+        petdexAutoSwitch = (try? c.decode(Bool.self, forKey: .petdexAutoSwitch)) ?? d.petdexAutoSwitch
+        unreadWatcherEnabled = (try? c.decode(Bool.self, forKey: .unreadWatcherEnabled)) ?? d.unreadWatcherEnabled
+        unreadApps = (try? c.decode(String.self, forKey: .unreadApps)) ?? d.unreadApps
+        unreadPollSeconds = (try? c.decode(Double.self, forKey: .unreadPollSeconds)) ?? d.unreadPollSeconds
+        quoteWatcherEnabled = (try? c.decode(Bool.self, forKey: .quoteWatcherEnabled)) ?? d.quoteWatcherEnabled
+        watchlist = (try? c.decode(String.self, forKey: .watchlist)) ?? d.watchlist
+        quotePollSeconds = (try? c.decode(Double.self, forKey: .quotePollSeconds)) ?? d.quotePollSeconds
+        alertPercent = (try? c.decode(Double.self, forKey: .alertPercent)) ?? d.alertPercent
+        quoteTradingHoursOnly = (try? c.decode(Bool.self, forKey: .quoteTradingHoursOnly)) ?? d.quoteTradingHoursOnly
+        westockPath = (try? c.decode(String.self, forKey: .westockPath)) ?? d.westockPath
     }
 }
 

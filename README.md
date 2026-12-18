@@ -119,6 +119,21 @@ npx petdex@latest install shinchan
 ### 版权与分发
 
 Petdex 明确说明[宠物素材归各自提交者所有、是用户投稿的同人图](https://github.com/crafter-station/petdex#pet-ip-and-takedowns)。所以本仓库与安装包**不附带任何第三方图集**，导入只下载到你本机、仅在本机使用；manifest 缓存在应用数据目录。要分发请自行确认对应宠物的许可或权利人授权。
+## 盯盘模式（westock CLI，默认关闭）
+
+通过本机 `westock` CLI（腾讯自选股数据接口）轮询客观行情，把涨/跌/异动映射到 Petdex 九状态动画：
+
+| 情况 | 宠物状态 |
+| --- | --- |
+| 涨跌幅 ≥ `alertPercent` | `jumping` |
+| 涨跌幅 ≤ -`alertPercent` | `failed` |
+| 半阈值异动或量比 ≥ 2.5 | `waving` |
+| 横盘 | `idle` / `waiting` |
+
+- 数据源：`westock quote sh600519,sz300750,sh000300`（支持批量、代码必须带 `sh/sz/bj/hk/us` 前缀），输出结构化 Markdown 表；[Sources/WaitPet/QuoteWatcher.swift](<Sources/WaitPet/QuoteWatcher.swift>) 与 [desktop/src/quotes.js](<desktop/src/quotes.js>) 只解析固定列。GUI App 不继承 shell PATH，会自动探测 `~/.local/bin/westock` 等，也可用 `westockPath` 指定。
+- 配置：`quoteWatcherEnabled`（默认 `false`）、`watchlist`、`quotePollSeconds`（30–600，默认 60）、`alertPercent`（默认 2.0）、`quoteTradingHoursOnly`（默认 `true`，只在 A 股交易日 9:15–11:35 / 12:55–15:10 轮询）、`westockPath`。
+- 入口：macOS 菜单栏 `🐳` →「盯盘模式（westock 行情）」/「立即刷新行情」/「行情快照」子菜单；设置窗口里有全部字段。Electron 托盘菜单同样有勾选框与快照子菜单。菜单栏图标显示涨跌幅最大的那只，如 `🐳 +1.32%`。
+- 边界：**只做客观行情提醒，不构成投资建议**；不代下单、不上传持仓、不落盘行情数据。行情可能有延迟，以交易所官方为准；工作电脑请先确认公司合规要求。同花顺官方 iFinD 需付费授权，本项目没有逆向或抓取同花顺客户端接口。
 ## 全屏 / 多桌面显示
 
 macOS 原生全屏会把 App 放进独立 Space，普通 `.floating`（level 3）浮窗会被那个 Space 挡住。因此宠物窗与卡片窗都用 `NSWindow.Level.popUpMenu`（101）+ `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]`（本应用是 `LSUIElement` 菜单栏 App，允许 `fullScreenAuxiliary`），这样可以浮在别的 App 全屏画面与其它桌面之上。Electron 版在 macOS 上调用 `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })` 并把 `alwaysOnTop` 级别提到 `pop-up-menu`。
@@ -179,6 +194,7 @@ Sources/WaitPet/
   Wordbook.swift      词库解析、候选路径、热加载监听、首次运行写入
   Petdex.swift        Petdex manifest / 本地目录 / pet.json 解析、在线安装、九状态网格
   UnreadWatcher.swift 可选的辅助功能未读角标感应（只读窗口标题）
+  QuoteWatcher.swift westock 行情适配、交易时段、九状态映射
 Resources/            Info.plist、words.json、phrases.json
 scripts/build-app.sh  编译 release + 拼 .app + ad-hoc 签名
 desktop/              Electron 版：src/（main、preload、petdex、unread、pet.*、card.*、import.*）、assets/、build/（图标）、electron-builder.yml
